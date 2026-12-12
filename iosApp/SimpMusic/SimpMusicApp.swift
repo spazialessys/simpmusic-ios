@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import WebKit
 import ComposeApp
 // Sentry 9.35.0 is built in Swift 5 mode and declares `SentrySDK.metrics` as a plain `public static var`,
