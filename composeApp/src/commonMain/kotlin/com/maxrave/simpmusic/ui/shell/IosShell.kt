@@ -31,11 +31,53 @@ object IosShell {
     /** Installed by Swift: receives the id of the tab the graph is showing. */
     var onSelectionChanged: ((String) -> Unit)? = null
 
+    /** Installed by `App()`: opens the Now Playing screen from the native mini player. */
+    var onOpenNowPlaying: (() -> Unit)? = null
+
+    /** Installed by `App()`: play/pause from the native mini player. */
+    var onPlayPause: (() -> Unit)? = null
+
+    /**
+     * Installed by Swift: the native mini player's content, pushed on every change.
+     *
+     * Four primitives rather than a data class on purpose: a type declared here lives in composeApp,
+     * which the Xcode app links but does not export, so Swift could not name it. Strings and a Bool
+     * cross the Objective-C bridge as themselves.
+     */
+    var onNowPlayingChanged: ((String, String, String, Boolean) -> Unit)? = null
+
+    /**
+     * Installed by Swift: true while the graph shows a full-bleed screen (the player, Wrapped), where
+     * the native bar must get out of the way. Compose already hides its own bar at that point.
+     */
+    var onChromeHiddenChanged: ((Boolean) -> Unit)? = null
+
     fun selectTab(id: String) {
         onTabSelected?.invoke(id)
     }
 
     fun reportSelection(id: String) {
         onSelectionChanged?.invoke(id)
+    }
+
+    fun openNowPlaying() {
+        onOpenNowPlaying?.invoke()
+    }
+
+    fun togglePlayPause() {
+        onPlayPause?.invoke()
+    }
+
+    fun reportNowPlaying(
+        title: String,
+        artist: String,
+        artwork: String,
+        isPlaying: Boolean,
+    ) {
+        onNowPlayingChanged?.invoke(title, artist, artwork, isPlaying)
+    }
+
+    fun reportChromeHidden(hidden: Boolean) {
+        onChromeHiddenChanged?.invoke(hidden)
     }
 }

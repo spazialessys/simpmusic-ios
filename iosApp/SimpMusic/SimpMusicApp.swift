@@ -101,7 +101,7 @@ struct SimpMusicApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ComposeRoot().ignoresSafeArea()
+            RootShell()
                 .onOpenURL { IosDeepLinksKt.handleIosUrl(url: $0.absoluteString) }
         }
         .onChange(of: scenePhase) { phase in
@@ -125,4 +125,165 @@ struct ComposeRoot: UIViewControllerRepresentable {
         return controller
     }
     func updateUIViewController(_ controller: UIViewController, context: Context) {}
+}
+
+// MARK: - Native shell
+
+/// State the native chrome shows, fed by Kotlin through `IosShellBridge`.
+///
+/// A class, not `@Observable`, because the listeners are Objective-C blocks installed once: they
+/// write into `@Published` properties and SwiftUI redraws.
+@MainActor
+final class ShellModel: ObservableObject {
+    static let shared = ShellModel()
+
+    @Published var selection: String = "home"
+    @Published var title: String = ""
+    @Published var artist: String = ""
+    @Published var artwork: String = ""
+    @Published var isPlaying: Bool = false
+    /// True on full-bleed screens (player, Wrapped), where the bar must not cover the content.
+    @Published var chromeHidden: Bool = false
+
+    private init() {
+        IosShellBridge.shared.setSelectionListener(listener: { [weak self] id in
+            Task { @MainActor in self?.selection = id }
+        })
+        IosShellBridge.shared.setNowPlayingListener(listener: { [weak self] title, artist, artwork, playing in
+            Task { @MainActor in
+                guard let self else { return }
+                self.title = title
+                self.artist = artist
+                self.artwork = artwork
+                self.isPlaying = playing
+            }
+        })
+        IosShellBridge.shared.setChromeHiddenListener(listener: { [weak self] hidden in
+            Task { @MainActor in self?.chromeHidden = hidden }
+        })
+    }
+
+    func select(_ id: String) {
+        selection = id
+        IosShellBridge.shared.selectTab(id: id)
+    }
+}
+
+/// Compose draws the screens; SwiftUI owns the chrome around them.
+///
+/// The bar is two separate glass pieces, as in iOS 26's Phone app: one capsule with the tabs and a
+/// circle for search. `glassEffect` is UIKit's own Liquid Glass, so it refracts what Compose paints
+/// underneath — the one thing Compose cannot do for itself, since it renders through Skia.
+struct RootShell: View {
+    @StateObject private var shell = ShellModel.shared
+
+    var body: some View {
+        VStack(spacing: 8) {
+            ComposeRoot()
+                .ignoresSafeArea(.container, edges: .top)
+            if !shell.chromeHidden {
+                if !shell.title.isEmpty {
+                    MiniPlayerBar(shell: shell)
+                }
+                NativeTabBar(shell: shell)
+            }
+        }
+        .padding(.bottom, 4)
+        .background(Color(uiColor: .systemBackground))
+        .animation(.snappy(duration: 0.28), value: shell.chromeHidden)
+        .animation(.snappy(duration: 0.28), value: shell.title.isEmpty)
+    }
+}
+
+/// The tab bar: an Inizio/Libreria capsule plus a search circle, the geometry of iOS 26's Phone app.
+private struct NativeTabBar: View {
+    @ObservedObject var shell: ShellModel
+
+    var body: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 0) {
+                tab("home", "Inizio", "house.fill")
+                tab("library", "Libreria", "square.stack.fill")
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 6)
+            .glassEffect(.regular.interactive(true), in: .capsule)
+
+            Button {
+                shell.select("search")
+            } label: {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(shell.selection == "search" ? Color.accentColor : Color.primary)
+                    .frame(width: 50, height: 50)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(true), in: .circle)
+        }
+        .padding(.horizontal, 16)
+    }
+
+    private func tab(_ id: String, _ title: String, _ symbol: String) -> some View {
+        Button {
+            shell.select(id)
+        } label: {
+            VStack(spacing: 3) {
+                Image(systemName: symbol)
+                    .font(.system(size: 20, weight: .semibold))
+                Text(title)
+                    .font(.caption2.weight(.medium))
+            }
+            .foregroundStyle(shell.selection == id ? Color.accentColor : Color.primary)
+            .frame(minWidth: 86)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// The mini player, above the bar, in the same glass. Tapping it opens Now Playing.
+private struct MiniPlayerBar: View {
+    @ObservedObject var shell: ShellModel
+
+    var body: some View {
+        HStack(spacing: 12) {
+            AsyncImage(url: URL(string: shell.artwork)) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                Color.secondary.opacity(0.15)
+            }
+            .frame(width: 40, height: 40)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(shell.title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Text(shell.artist)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            Button {
+                IosShellBridge.shared.togglePlayPause()
+            } label: {
+                Image(systemName: shell.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 18, weight: .semibold))
+                    .frame(width: 34, height: 34)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .glassEffect(.regular.interactive(true), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .padding(.horizontal, 16)
+        .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .onTapGesture { IosShellBridge.shared.openNowPlaying() }
+    }
 }

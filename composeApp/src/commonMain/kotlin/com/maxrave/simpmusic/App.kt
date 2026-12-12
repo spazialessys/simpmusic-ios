@@ -125,6 +125,7 @@ import com.maxrave.simpmusic.utils.isAppLinkAvailable
 import com.maxrave.simpmusic.utils.libraryTabOf
 import com.maxrave.simpmusic.utils.normalizedRoomCode
 import com.maxrave.simpmusic.viewModel.SharedViewModel
+import com.maxrave.simpmusic.viewModel.UIEvent
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownTypography
 import dev.chrisbanes.haze.hazeSource
@@ -175,6 +176,7 @@ fun App(
 
     val sleepTimerState by viewModel.sleepTimerState.collectAsStateWithLifecycle()
     val nowPlayingData by viewModel.nowPlayingState.collectAsStateWithLifecycle()
+    val controllerState by viewModel.controllerState.collectAsStateWithLifecycle()
     val updateData by viewModel.updateResponse.collectAsStateWithLifecycle()
     val intent by viewModel.intent.collectAsStateWithLifecycle()
     val showNotificationPermissionDialog by viewModel.showNotificationPermissionDialog.collectAsStateWithLifecycle()
@@ -519,8 +521,8 @@ fun App(
             it.hasRoute(FullscreenDestination::class) || it.hasRoute(WrappedDestination::class)
         } == true
     }
-    // iOS gets its tab bar from UIKit, not from Compose: a real UITabBar with iOS 26's Liquid Glass,
-    // drawn by the SwiftUI shell (iosApp/SimpMusic/RootShell.swift) around this Compose content.
+    // iOS gets its tab bar from UIKit, not from Compose: a real bar with iOS 26's Liquid Glass,
+    // drawn by the SwiftUI shell (iosApp/SimpMusic/SimpMusicApp.swift) around this Compose content.
     // Two one-way calls bridge the two worlds (see ui/shell/IosShell.kt): Swift tells the graph a
     // tab was tapped, and the graph tells the bar which tab it is showing — the second matters when
     // navigation happens on its own, from a deep link or a back gesture, and the bar must follow.
@@ -547,11 +549,29 @@ fun App(
                     }
                 }
             }
+            IosShell.onOpenNowPlaying = { isShowNowPlaylistScreen = true }
+            IosShell.onPlayPause = { viewModel.onUIEvent(UIEvent.PlayPause) }
             onDispose {
                 IosShell.onTabSelected = null
                 IosShell.onSelectionChanged = null
+                IosShell.onOpenNowPlaying = null
+                IosShell.onPlayPause = null
+                IosShell.onChromeHiddenChanged = null
             }
         }
+        // The mini player is SwiftUI now, so its content is pushed across on every change rather
+        // than read from Compose state. Keyed on the song and the play state only: a progress tick
+        // must not re-publish the whole pill.
+        LaunchedEffect(nowPlayingData?.songEntity, controllerState.isPlaying) {
+            val song = nowPlayingData?.songEntity
+            IosShell.reportNowPlaying(
+                title = song?.title.orEmpty(),
+                artist = song?.artistName?.joinToString(", ").orEmpty(),
+                artwork = song?.thumbnails.orEmpty(),
+                isPlaying = controllerState.isPlaying,
+            )
+        }
+        LaunchedEffect(isInFullscreen) { IosShell.reportChromeHidden(isInFullscreen) }
         LaunchedEffect(navBackStackEntry) {
             val destination = navBackStackEntry?.destination
             val tab =
@@ -612,8 +632,9 @@ fun App(
         themeMode = themeMode,
         themeColorSource = themeColorSource,
         customThemeColor = parseThemeColorHex(customThemeColorHex),
-        // The setting governs Desktop too, the same as Android: off, every glass surface draws flat.
-        liquidGlassEnabled = isLiquidGlassEnabled == TRUE,
+        // iOS takes UIKit's own chrome, so glass is never a switch there: the setting exists for
+        // Android, where the blur is a Skia shader that costs frames on weak GPUs.
+        liquidGlassEnabled = if (getPlatform() == Platform.iOS) true else isLiquidGlassEnabled == TRUE,
         titleMarquee = titleMarquee,
         systemFont = systemFont,
     ) {
@@ -652,7 +673,9 @@ fun App(
             containerColor =
                 if (isDesktopShell) desktopWindow else MaterialTheme.colorScheme.background,
             bottomBar = {
-                if (!isTablet) {
+                // iOS draws the tab bar and the mini player in SwiftUI (iosApp/RootShell): the native
+                // bar carries iOS 26's own Liquid Glass, and it can only paint what UIKit composites.
+                if (!isTablet && getPlatform() != Platform.iOS) {
                     AnimatedVisibility(
                         isNavBarVisible,
                         enter = fadeIn() + slideInHorizontally(),

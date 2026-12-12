@@ -6,7 +6,7 @@ import com.maxrave.simpmusic.ui.shell.IosShell
  * The Objective-C surface of [IosShell], for Swift.
  *
  * Kotlin/Native exports an `object` as `IosShellBridge.shared`, so `SimpMusicApp.swift` calls
- * `IosShellBridge.shared.selectTab(id:)` and installs the selection listener with
+ * `IosShellBridge.shared.selectTab(id:)` and installs the listeners with
  * `IosShellBridge.shared.setSelectionListener { ... }`.
  *
  * Kept in :iosFramework rather than :composeApp because that module's `iosMain` is the exported
@@ -20,4 +20,17 @@ object IosShellBridge {
     fun setSelectionListener(listener: ((String) -> Unit)?) {
         IosShell.onSelectionChanged = listener
     }
+
+    /** title, artist, artwork URL, isPlaying. */
+    fun setNowPlayingListener(listener: ((String, String, String, Boolean) -> Unit)?) {
+        IosShell.onNowPlayingChanged = listener
+    }
+
+    fun setChromeHiddenListener(listener: ((Boolean) -> Unit)?) {
+        IosShell.onChromeHiddenChanged = listener
+    }
+
+    fun openNowPlaying() = IosShell.openNowPlaying()
+
+    fun togglePlayPause() = IosShell.togglePlayPause()
 }
