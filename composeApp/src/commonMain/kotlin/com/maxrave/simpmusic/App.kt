@@ -136,7 +136,9 @@ import com.mikepenz.markdown.m3.markdownTypography
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
@@ -195,8 +197,13 @@ fun App(
     val titleMarquee by viewModel.getTitleMarquee().collectAsStateWithLifecycle(true)
     val liquidGlassTint by viewModel.getLiquidGlassTint().collectAsStateWithLifecycle(LiquidGlassLook.DEFAULT)
     // Keyed on the stored value only: the Settings slider writes LiquidGlassLook live while dragged,
-    // and an App recomposition meanwhile must not snap it back to what is stored.
-    LaunchedEffect(liquidGlassTint) { LiquidGlassLook.tint = liquidGlassTint }
+    // and an App recomposition meanwhile must not snap it back to what is stored. The native bar is
+    // told here as well as from the setter, so it starts on the stored value even when the slider was
+    // never touched in this run.
+    LaunchedEffect(liquidGlassTint) {
+        LiquidGlassLook.tint = liquidGlassTint
+        IosShell.reportGlassTint(liquidGlassTint)
+    }
     val systemFont by viewModel.getSystemFont().collectAsStateWithLifecycle(false)
     // Analytics only makes sense with local tracking on, so its tab follows that setting.
     val isLocalTrackingEnabled by viewModel.getLocalTrackingEnabled().collectAsStateWithLifecycle(DataStoreManager.FALSE)
@@ -572,13 +579,22 @@ fun App(
         }
         // The mini player is SwiftUI now, so its content is pushed across on every change rather
         // than read from Compose state. Keyed on the song and the play state only: a progress tick
-        // must not re-publish the whole pill.
-        LaunchedEffect(nowPlayingData?.songEntity, controllerState.isPlaying) {
+        // must not re-publish the whole pill. The animated artwork rides along, so the cover moves in
+        // the pill the way it already does in the player. Only the URL is observed: the screen data
+        // also carries lyrics and the decoded bitmap, and an App-wide recomposition on each of those
+        // would cost more than the cover is worth.
+        val canvasUrl by remember(viewModel) {
+            viewModel.nowPlayingScreenData
+                .map { it.canvasData?.url.orEmpty() }
+                .distinctUntilChanged()
+        }.collectAsStateWithLifecycle(initialValue = "")
+        LaunchedEffect(nowPlayingData?.songEntity, controllerState.isPlaying, canvasUrl) {
             val song = nowPlayingData?.songEntity
             IosShell.reportNowPlaying(
                 title = song?.title.orEmpty(),
                 artist = song?.artistName?.joinToString(", ").orEmpty(),
                 artwork = song?.thumbnails.orEmpty(),
+                canvasUrl = canvasUrl,
                 isPlaying = controllerState.isPlaying,
             )
         }

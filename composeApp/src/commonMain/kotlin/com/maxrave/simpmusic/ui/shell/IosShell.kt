@@ -46,11 +46,23 @@ object IosShell {
     /**
      * Installed by Swift: the native mini player's content, pushed on every change.
      *
-     * Four primitives rather than a data class on purpose: a type declared here lives in composeApp,
+     * Five primitives rather than a data class on purpose: a type declared here lives in composeApp,
      * which the Xcode app links but does not export, so Swift could not name it. Strings and a Bool
-     * cross the Objective-C bridge as themselves.
+     * cross the Objective-C bridge as themselves. The last string is the song's animated artwork
+     * (Apple Music's or a Spotify canvas), empty when it has none; the mini player plays it with
+     * AVPlayer, so the cover moves there exactly as it does in the player.
      */
-    var onNowPlayingChanged: ((String, String, String, Boolean) -> Unit)? = null
+    var onNowPlayingChanged: ((String, String, String, String, Boolean) -> Unit)? = null
+
+    /**
+     * Installed by Swift: the Liquid Glass slider's value, 0 (clear) to 1 (tinted).
+     *
+     * The slider used to reach only Compose's own glass, because it is drawn from
+     * [com.maxrave.simpmusic.ui.component.LiquidGlassLook]; the native bar is UIKit's and has to be
+     * told separately. Pushed from `LiquidGlassLook`'s setter, so the bar thins and frosts while the
+     * thumb is still being dragged rather than on release.
+     */
+    var onGlassTintChanged: ((Float) -> Unit)? = null
 
     /**
      * Installed by Swift: true while the graph shows a full-bleed screen (the player, Wrapped), where
@@ -99,9 +111,10 @@ object IosShell {
         title: String,
         artist: String,
         artwork: String,
+        canvasUrl: String,
         isPlaying: Boolean,
     ) {
-        onNowPlayingChanged?.invoke(title, artist, artwork, isPlaying)
+        onNowPlayingChanged?.invoke(title, artist, artwork, canvasUrl, isPlaying)
     }
 
     fun reportChromeHidden(hidden: Boolean) {
@@ -114,6 +127,11 @@ object IosShell {
 
     fun reportTabs(entries: List<Pair<String, String>>) {
         onTabsChanged?.invoke(entries.joinToString(",") { (id, label) -> "$id|$label" })
+    }
+
+    /** The Liquid Glass slider's value; see [onGlassTintChanged]. */
+    fun reportGlassTint(value: Float) {
+        onGlassTintChanged?.invoke(value)
     }
 }
 

@@ -50,6 +50,7 @@ import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.InnerShadow
 import com.maxrave.simpmusic.expect.ui.PlatformBackdrop
+import com.maxrave.simpmusic.ui.shell.IosShell
 import com.maxrave.simpmusic.ui.theme.LocalIsDarkTheme
 import com.maxrave.simpmusic.ui.theme.LocalLiquidGlassEnabled
 import kotlinx.coroutines.CoroutineScope
@@ -255,7 +256,21 @@ fun rememberGlassInteraction(): GlassInteraction {
 object LiquidGlassLook {
     const val DEFAULT = 0.5f
 
-    var tint by mutableFloatStateOf(DEFAULT)
+    private var tintState by mutableFloatStateOf(DEFAULT)
+
+    /**
+     * 0 = clear, [DEFAULT] = the standard look, 1 = tinted.
+     *
+     * A hand-written setter rather than the delegate alone: the native iOS bar is UIKit's glass and
+     * cannot see this object, so each change (every frame of the slider's drag) is also pushed
+     * across the shell bridge. On Android and Desktop nothing is listening and the call is free.
+     */
+    var tint: Float
+        get() = tintState
+        set(value) {
+            tintState = value
+            IosShell.reportGlassTint(value)
+        }
 
     internal val clearing get() = ((DEFAULT - tint) / DEFAULT).coerceIn(0f, 1f)
     internal val frosting get() = ((tint - DEFAULT) / (1f - DEFAULT)).coerceIn(0f, 1f)

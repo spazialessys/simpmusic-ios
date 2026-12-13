@@ -51,7 +51,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -88,6 +87,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -139,6 +139,11 @@ import com.maxrave.simpmusic.getPlatform
 import com.maxrave.simpmusic.ui.component.ActionButton
 import com.maxrave.simpmusic.ui.component.AmbientThemeGlow
 import com.maxrave.simpmusic.ui.component.CenterLoadingBox
+import com.maxrave.simpmusic.ui.component.IosAlertDialog
+import com.maxrave.simpmusic.ui.component.IosAlertOptionList
+import com.maxrave.simpmusic.ui.component.IosAlertOptionRow
+import com.maxrave.simpmusic.ui.component.IosAlertTextField
+import com.maxrave.simpmusic.ui.component.IosSlider
 import com.maxrave.simpmusic.ui.component.EndOfPage
 import com.maxrave.simpmusic.ui.component.LoadingDialog
 import com.maxrave.simpmusic.ui.component.LocalSettingSearch
@@ -3216,37 +3221,15 @@ fun SettingScreen(
     val basisAlertData by viewModel.basicAlertData.collectAsStateWithLifecycle()
     if (basisAlertData != null) {
         val alertBasicState = basisAlertData ?: return
-        AlertDialog(
+        IosAlertDialog(
             onDismissRequest = { viewModel.setBasicAlertData(null) },
-            title = {
-                Text(
-                    text = alertBasicState.title,
-                    style = typo().titleSmall,
-                )
-            },
-            text = {
-                if (alertBasicState.message != null) {
-                    Text(text = alertBasicState.message)
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        alertBasicState.confirm.second.invoke()
-                        viewModel.setBasicAlertData(null)
-                    },
-                ) {
-                    Text(text = alertBasicState.confirm.first)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.setBasicAlertData(null)
-                    },
-                ) {
-                    Text(text = alertBasicState.dismiss)
-                }
+            title = alertBasicState.title,
+            message = alertBasicState.message,
+            dismissLabel = alertBasicState.dismiss,
+            confirmLabel = alertBasicState.confirm.first,
+            onConfirm = {
+                alertBasicState.confirm.second.invoke()
+                viewModel.setBasicAlertData(null)
             },
         )
     }
@@ -3534,196 +3517,120 @@ fun SettingScreen(
     val alertData by viewModel.alertData.collectAsStateWithLifecycle()
     if (alertData != null) {
         val alertState = alertData ?: return
-        // AlertDialog
-        AlertDialog(
+        // The alert, drawn the way iOS 26 draws one: a translucent card with the choices in it and
+        // the actions as full-width capsules under them. Material's AlertDialog would put the two
+        // buttons on one row as text, which is the Android shape of this conversation.
+        val verify =
+            alertState.textField?.verifyCodeBlock?.invoke(alertState.textField.value)
+                ?: (true to null)
+        IosAlertDialog(
             onDismissRequest = { viewModel.setAlertData(null) },
-            title = {
-                Text(
-                    text = alertState.title,
-                    style = typo().titleSmall,
-                )
+            title = alertState.title,
+            dismissLabel = alertState.dismiss,
+            confirmLabel = alertState.confirm.first,
+            confirmEnabled = verify.first,
+            onConfirm = {
+                alertState.confirm.second.invoke(alertState)
+                viewModel.setAlertData(null)
             },
-            text = {
-                if (alertState.message != null) {
-                    Column {
-                        Text(text = alertState.message)
-                        if (alertState.textField != null) {
-                            val verify =
-                                alertState.textField.verifyCodeBlock?.invoke(
-                                    alertState.textField.value,
-                                ) ?: (true to null)
-                            TextField(
-                                value = alertState.textField.value,
-                                onValueChange = {
-                                    viewModel.setAlertData(
-                                        alertState.copy(
-                                            textField =
-                                                alertState.textField.copy(
-                                                    value = it,
-                                                ),
-                                        ),
-                                    )
-                                },
-                                isError = !verify.first,
-                                label = { Text(text = alertState.textField.label) },
-                                supportingText = {
-                                    if (!verify.first) {
-                                        Text(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            text = verify.second ?: "",
-                                            color = MaterialTheme.colorScheme.error,
-                                        )
-                                    }
-                                },
-                                trailingIcon = {
-                                    if (!verify.first) {
-                                        SimpIcons.Error
-                                    }
-                                },
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .padding(
-                                            vertical = 6.dp,
-                                        ),
-                            )
-                        }
-                    }
-                } else if (alertState.selectOne != null) {
-                    LazyColumn(
-                        Modifier
-                            .padding(vertical = 6.dp)
-                            .heightIn(0.dp, 500.dp),
-                    ) {
-                        itemsIndexed(alertState.selectOne.listSelect) { index, item ->
-                            val onSelect = {
+        ) {
+            if (alertState.message != null) {
+                Text(
+                    text = alertState.message,
+                    style = typo().bodySmall.copy(fontSize = 13.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(12.dp))
+            }
+            alertState.textField?.let { field ->
+                IosAlertTextField(
+                    value = field.value,
+                    onValueChange = { value ->
+                        viewModel.setAlertData(
+                            alertState.copy(textField = field.copy(value = value)),
+                        )
+                    },
+                    placeholder = field.label,
+                    isError = !verify.first,
+                )
+                if (!verify.first) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = verify.second ?: "",
+                        style = typo().bodySmall.copy(fontSize = 12.sp),
+                        color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+            alertState.selectOne?.let { select ->
+                IosAlertOptionList {
+                    itemsIndexed(select.listSelect) { index, item ->
+                        val icon = select.icons?.getOrNull(index)
+                        IosAlertOptionRow(
+                            text = item.second,
+                            selected = item.first,
+                            // By position, not by value: two options can read the same and only one
+                            // is the chosen one.
+                            onClick = {
                                 viewModel.setAlertData(
                                     alertState.copy(
                                         selectOne =
-                                            alertState.selectOne.copy(
+                                            select.copy(
                                                 listSelect =
-                                                    alertState.selectOne.listSelect.toMutableList().map {
-                                                        if (it == item) {
-                                                            true to it.second
-                                                        } else {
-                                                            false to it.second
-                                                        }
+                                                    select.listSelect.mapIndexed { i, option ->
+                                                        (i == index) to option.second
                                                     },
                                             ),
                                     ),
                                 )
-                            }
-                            Row(
-                                Modifier
-                                    .padding(vertical = 4.dp)
-                                    .clickable {
-                                        onSelect.invoke()
-                                    }.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                RadioButton(
-                                    selected = item.first,
-                                    onClick = {
-                                        onSelect.invoke()
-                                    },
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                alertState.selectOne.icons?.getOrNull(index)?.let { icon ->
-                                    Image(
-                                        painter = painterResource(icon),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(40.dp),
-                                    )
-                                    Spacer(Modifier.width(12.dp))
-                                }
-                                Text(
-                                    text = item.second,
-                                    style = typo().bodyMedium,
-                                    maxLines = 1,
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .wrapContentHeight(align = Alignment.CenterVertically)
-                                            .titleMarquee(
-                                                iterations = Int.MAX_VALUE,
-                                                animationMode = MarqueeAnimationMode.Immediately,
-                                            ).focusable(),
-                                )
-                            }
-                        }
+                            },
+                            leading =
+                                if (icon != null) {
+                                    {
+                                        Image(
+                                            painter = painterResource(icon),
+                                            contentDescription = null,
+                                            modifier =
+                                                Modifier
+                                                    .size(32.dp)
+                                                    .clip(RoundedCornerShape(7.dp)),
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                        )
                     }
-                } else if (alertState.multipleSelect != null) {
-                    LazyColumn(
-                        Modifier.padding(vertical = 6.dp),
-                    ) {
-                        items(alertState.multipleSelect.listSelect) { item ->
-                            val onCheck = {
+                }
+            }
+            alertState.multipleSelect?.let { select ->
+                IosAlertOptionList {
+                    itemsIndexed(select.listSelect) { index, item ->
+                        IosAlertOptionRow(
+                            text = item.second,
+                            selected = item.first,
+                            onClick = {
                                 viewModel.setAlertData(
                                     alertState.copy(
                                         multipleSelect =
-                                            alertState.multipleSelect.copy(
+                                            select.copy(
                                                 listSelect =
-                                                    alertState.multipleSelect.listSelect.toMutableList().map {
-                                                        if (it == item) {
-                                                            !it.first to it.second
-                                                        } else {
-                                                            it
-                                                        }
+                                                    select.listSelect.mapIndexed { i, option ->
+                                                        if (i == index) !option.first to option.second else option
                                                     },
                                             ),
                                     ),
                                 )
-                            }
-                            Row(
-                                Modifier
-                                    .padding(vertical = 4.dp)
-                                    .clickable {
-                                        onCheck.invoke()
-                                    }.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Checkbox(
-                                    checked = item.first,
-                                    onCheckedChange = {
-                                        onCheck.invoke()
-                                    },
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(text = item.second, style = typo().bodyMedium, maxLines = 1)
-                            }
-                        }
+                            },
+                        )
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        alertState.confirm.second.invoke(alertState)
-                        viewModel.setAlertData(null)
-                    },
-                    enabled =
-                        if (alertState.textField?.verifyCodeBlock != null) {
-                            alertState.textField.verifyCodeBlock
-                                .invoke(
-                                    alertState.textField.value,
-                                ).first
-                        } else {
-                            true
-                        },
-                ) {
-                    Text(text = alertState.confirm.first)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.setAlertData(null)
-                    },
-                ) {
-                    Text(text = alertState.dismiss)
-                }
-            },
-        )
+            }
+        }
     }
 
     if (showThirdPartyLibraries) {
@@ -4137,12 +4044,14 @@ private fun LiquidGlassLookSlider(
     var draft by remember { mutableStateOf<Float?>(null) }
     LaunchedEffect(stored) { draft = null }
     EffectCard {
-        Slider(
+        IosSlider(
             value = draft ?: stored,
             onValueChange = {
                 // The middle pulls the thumb in, so the default look is easy to land on again.
                 val snapped = if (abs(it - LiquidGlassLook.DEFAULT) < LIQUID_GLASS_SNAP) LiquidGlassLook.DEFAULT else it
                 draft = snapped
+                // The setter also pushes the value to the native bar, so the glass refrosts under
+                // the thumb instead of waiting for the finger to lift.
                 LiquidGlassLook.tint = snapped
             },
             onValueChangeFinished = { draft?.let(onCommit) },

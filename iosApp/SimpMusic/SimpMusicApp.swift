@@ -1,6 +1,7 @@
 import SwiftUI
 import Combine
 import WebKit
+import AVFoundation
 import ComposeApp
 // Sentry 9.35.0 is built in Swift 5 mode and declares `SentrySDK.metrics` as a plain `public static var`,
 // which Swift 6 rejects as shared mutable state; its metrics API is documented as thread-safe.
@@ -178,25 +179,34 @@ final class ShellModel: ObservableObject {
     @Published var title: String = ""
     @Published var artist: String = ""
     @Published var artwork: String = ""
+    /// The song's animated artwork (Apple Music's, or a Spotify canvas): an MP4/HLS URL, empty when
+    /// the song has none. The mini player loops it, the way Apple Music's pill does.
+    @Published var canvasUrl: String = ""
     @Published var isPlaying: Bool = false
     /// True on full-bleed screens (player, Wrapped), where the bar must not cover the content.
     @Published var chromeHidden: Bool = false
     /// The tabs to show, in order, as pushed by the graph.
     @Published var tabs: [NativeTab] = NativeTab.fallback
+    /// The Settings slider's Liquid Glass value, 0 (clear) to 1 (tinted); 0.5 is the stock look.
+    @Published var glassTint: Float = 0.5
 
     private init() {
         IosShellBridge.shared.setSelectionListener(listener: { [weak self] id in
             Task { @MainActor in self?.selection = id }
         })
-        IosShellBridge.shared.setNowPlayingListener(listener: { [weak self] title, artist, artwork, playing in
+        IosShellBridge.shared.setNowPlayingListener(listener: { [weak self] title, artist, artwork, canvas, playing in
             Task { @MainActor in
                 guard let self else { return }
                 self.title = title
                 self.artist = artist
                 self.artwork = artwork
+                self.canvasUrl = canvas
                 // Kotlin's Boolean crosses as a boxed KotlinBoolean, not a Swift Bool.
                 self.isPlaying = playing.boolValue
             }
+        })
+        IosShellBridge.shared.setGlassTintListener(listener: { [weak self] tint in
+            Task { @MainActor in self?.glassTint = tint }
         })
         IosShellBridge.shared.setChromeHiddenListener(listener: { [weak self] hidden in
             Task { @MainActor in self?.chromeHidden = hidden.boolValue }
@@ -212,6 +222,22 @@ final class ShellModel: ObservableObject {
     func select(_ id: String) {
         selection = id
         IosShellBridge.shared.selectTab(id: id)
+    }
+
+    /// The glass the chrome draws with, at the Settings slider's value.
+    ///
+    /// iOS has no opacity knob on `Glass`: the material's thickness is the knob (`clear` against
+    /// `regular`), and above the midpoint the tint is what frosts the pane, the same way iOS's Tinted
+    /// setting reads. The slider snaps to 0.5, so the stock look is easy to land on again.
+    func glass(for colorScheme: ColorScheme) -> Glass {
+        let tint = glassTint
+        if tint < 0.45 { return .clear }
+        let frost = Double(max(0, (tint - 0.5) / 0.5))
+        guard frost > 0.01 else { return .regular }
+        // White at either end: on dark glass Apple's tint milks a black pane grey, on light glass it
+        // closes toward white. Dark needs less of it to read as frosted.
+        let strength = colorScheme == .dark ? 0.22 : 0.5
+        return .regular.tint(Color.white.opacity(frost * strength))
     }
 }
 
@@ -261,6 +287,7 @@ struct RootShell: View {
 /// settings; Search always rides outside it, as its own circle.
 private struct NativeTabBar: View {
     @ObservedObject var shell: ShellModel
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let pill = shell.tabs.filter { $0.id != "search" }
@@ -276,7 +303,7 @@ private struct NativeTabBar: View {
             .padding(.horizontal, 6)
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity)
-            .glassEffect(.regular.interactive(true), in: .capsule)
+            .glassEffect(shell.glass(for: colorScheme).interactive(true), in: .capsule)
 
             if let search {
                 Button {
@@ -289,7 +316,7 @@ private struct NativeTabBar: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(true), in: .circle)
+                .glassEffect(shell.glass(for: colorScheme).interactive(true), in: .circle)
             }
         }
         .padding(.horizontal, 16)
@@ -319,16 +346,13 @@ private struct NativeTabBar: View {
 /// The mini player, above the bar, in the same glass. Tapping it opens Now Playing.
 private struct MiniPlayerBar: View {
     @ObservedObject var shell: ShellModel
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         HStack(spacing: 12) {
-            AsyncImage(url: URL(string: shell.artwork)) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
-                Color.secondary.opacity(0.15)
-            }
-            .frame(width: 40, height: 40)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            MiniArtwork(shell: shell)
+                .frame(width: 40, height: 40)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(shell.title)
@@ -354,9 +378,89 @@ private struct MiniPlayerBar: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .glassEffect(.regular.interactive(true), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .glassEffect(
+            shell.glass(for: colorScheme).interactive(true),
+            in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+        )
         .padding(.horizontal, 16)
         .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .onTapGesture { IosShellBridge.shared.openNowPlaying() }
+    }
+}
+
+/// The mini player's cover: the song's animated artwork when it has one, the still otherwise.
+///
+/// The URL is the one the player itself plays (`nowPlayingScreenData.canvasData.url`), so a track
+/// whose cover moves in the player moves here too, as Apple Music's pill does. Muted — the sound is
+/// Compose's player, this is only the picture.
+private struct MiniArtwork: View {
+    @ObservedObject var shell: ShellModel
+
+    var body: some View {
+        if !shell.canvasUrl.isEmpty, let url = URL(string: shell.canvasUrl) {
+            LoopingVideo(url: url, isPlaying: shell.isPlaying)
+                .id(shell.canvasUrl)
+        } else {
+            AsyncImage(url: URL(string: shell.artwork)) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                Color.secondary.opacity(0.15)
+            }
+        }
+    }
+}
+
+/// A silent video looping in a `UIView`, for the animated cover.
+private struct LoopingVideo: UIViewRepresentable {
+    let url: URL
+    let isPlaying: Bool
+
+    func makeUIView(context: Context) -> LoopingPlayerView {
+        LoopingPlayerView(url: url, playing: isPlaying)
+    }
+
+    func updateUIView(_ view: LoopingPlayerView, context: Context) {
+        // The caller puts an id on this view, so a new URL arrives as a new view; only play/pause
+        // changes in place.
+        view.setPlaying(isPlaying)
+    }
+}
+
+private final class LoopingPlayerView: UIView {
+    override class var layerClass: AnyClass { AVPlayerLayer.self }
+
+    private let player = AVQueuePlayer()
+    private var looper: AVPlayerLooper?
+
+    init(url: URL, playing: Bool) {
+        super.init(frame: .zero)
+        if let layer = layer as? AVPlayerLayer {
+            layer.videoGravity = .resizeAspectFill
+            layer.player = player
+        }
+        player.isMuted = true
+        // A canvas is shorter than the song and animated artwork loops by nature: loop it rather
+        // than freeze on the last frame.
+        looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
+        setPlaying(playing)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // SwiftUI's clipShape does not reach an AVPlayerLayer reliably; round the layer itself so the
+        // video takes the artwork's rounded corners.
+        layer.cornerRadius = 8
+        layer.cornerCurve = .continuous
+        layer.masksToBounds = true
+    }
+
+    func setPlaying(_ playing: Bool) {
+        if playing {
+            player.play()
+        } else {
+            player.pause()
+        }
     }
 }

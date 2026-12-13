@@ -21,9 +21,14 @@ object IosShellBridge {
         IosShell.onSelectionChanged = listener
     }
 
-    /** title, artist, artwork URL, isPlaying. */
-    fun setNowPlayingListener(listener: ((String, String, String, Boolean) -> Unit)?) {
+    /** title, artist, artwork URL, animated-artwork URL, isPlaying. */
+    fun setNowPlayingListener(listener: ((String, String, String, String, Boolean) -> Unit)?) {
         IosShell.onNowPlayingChanged = listener
+    }
+
+    /** 0 (clear) to 1 (tinted): the Settings Liquid Glass slider, for the native bar's glass. */
+    fun setGlassTintListener(listener: ((Float) -> Unit)?) {
+        IosShell.onGlassTintChanged = listener
     }
 
     fun setChromeHiddenListener(listener: ((Boolean) -> Unit)?) {

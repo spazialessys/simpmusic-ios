@@ -240,7 +240,7 @@ fun CreditScreen(
 
         // Copyright text
         Text(
-            text = stringResource(Res.string.copyright, now().year.toString()),
+            text = stringResource(Res.string.copyright, now().year.toString(), VersionManager.getVersionName()),
             style = typo().bodySmall,
             modifier =
                 Modifier
