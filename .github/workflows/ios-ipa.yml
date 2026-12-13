@@ -38,7 +38,10 @@ permissions:
 jobs:
   build-ipa:
     name: Build unsigned IPA
-    runs-on: xcode-27
+    # The macOS 27 image with Xcode 27 is `xcode-27-arm64`; plain `xcode-27` is not a runner that
+    # exists, and a job asking for it queues until GitHub cancels it ("not acquired by Runner of type
+    # hosted"), which is exactly what happened on 2026-12-13.
+    runs-on: xcode-27-arm64
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v6
