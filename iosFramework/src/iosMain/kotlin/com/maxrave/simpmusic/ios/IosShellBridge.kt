@@ -30,6 +30,16 @@ object IosShellBridge {
         IosShell.onChromeHiddenChanged = listener
     }
 
+    /** Height of the native chrome at the bottom, in points (one point is one dp). */
+    fun setBottomInset(points: Double) {
+        IosShell.reportBottomInset(points.toFloat())
+    }
+
+    /** "id|label,id|label" in bar order; see IosShell.onTabsChanged. */
+    fun setTabsListener(listener: ((String) -> Unit)?) {
+        IosShell.onTabsChanged = listener
+    }
+
     fun openNowPlaying() = IosShell.openNowPlaying()
 
     fun togglePlayPause() = IosShell.togglePlayPause()

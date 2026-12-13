@@ -1,5 +1,11 @@
 package com.maxrave.simpmusic.ui.shell
 
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.dp
+
 /**
  * The seam between the native iOS shell and the Compose navigation graph.
  *
@@ -52,6 +58,27 @@ object IosShell {
      */
     var onChromeHiddenChanged: ((Boolean) -> Unit)? = null
 
+    /**
+     * Installed by Swift: the tabs the bar should show, in order, as a comma-separated list.
+     *
+     * A string rather than a `List<String>` because Kotlin/Native hands a Kotlin list to Swift as an
+     * untyped `NSArray`; five fixed ids do not deserve a bridge class for each. Search is one of
+     * them — the bar draws it as its own circle, as iOS 26 does — so Swift only has to know the ids.
+     */
+    var onTabsChanged: ((String) -> Unit)? = null
+
+    /**
+     * How much the native chrome (mini player + tab bar) takes at the bottom, in dp, pushed by Swift
+     * after every layout.
+     *
+     * Compose draws underneath the bar — it has to: `glassEffect` only refracts what UIKit composites
+     * below it, and a bar sitting on a slice of plain background reads as a grey slab instead of
+     * glass. Nothing is taken away from the Compose view for it; instead the screens add this to the
+     * bottom of what scrolls, so content can pass under the glass and still come to rest above it.
+     */
+    var bottomInset by mutableFloatStateOf(0f)
+        private set
+
     fun selectTab(id: String) {
         onTabSelected?.invoke(id)
     }
@@ -80,4 +107,18 @@ object IosShell {
     fun reportChromeHidden(hidden: Boolean) {
         onChromeHiddenChanged?.invoke(hidden)
     }
+
+    fun reportBottomInset(dp: Float) {
+        bottomInset = dp
+    }
+
+    fun reportTabs(entries: List<Pair<String, String>>) {
+        onTabsChanged?.invoke(entries.joinToString(",") { (id, label) -> "$id|$label" })
+    }
 }
+
+/**
+ * [IosShell.bottomInset] as dp, for the screens that build their own padding instead of taking the
+ * graph's `PaddingValues` (Home's list is the one). Zero everywhere but iOS.
+ */
+val LocalIosBottomInset = compositionLocalOf { 0.dp }

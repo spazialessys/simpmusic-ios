@@ -143,6 +143,7 @@ import com.maxrave.simpmusic.ui.navigation.destination.list.PlaylistDestination
 import com.maxrave.simpmusic.ui.navigation.destination.list.PodcastDestination
 import com.maxrave.simpmusic.ui.navigation.destination.search.SearchDestination
 import com.maxrave.simpmusic.ui.theme.ArtworkShape
+import com.maxrave.simpmusic.ui.shell.LocalIosBottomInset
 import com.maxrave.simpmusic.ui.theme.LocalLiquidGlassEnabled
 import com.maxrave.simpmusic.ui.theme.typo
 import com.maxrave.simpmusic.viewModel.SearchScreenUIState
@@ -193,6 +194,9 @@ fun SearchScreen(
     val searchHistory by searchViewModel.searchHistory.collectAsStateWithLifecycle()
     val moodAndGenres by searchViewModel.moodAndGenres.collectAsStateWithLifecycle()
     val moodArtwork by searchViewModel.moodArtwork.collectAsStateWithLifecycle()
+
+    // The native iOS bar floats over this screen, so every list here ends its padding above it.
+    val iosBottom = LocalIosBottomInset.current
 
     var searchUIType by rememberSaveable { mutableStateOf(SearchUIType.EMPTY) }
     var searchText by rememberSaveable { mutableStateOf("") }
@@ -434,7 +438,7 @@ fun SearchScreen(
                     LazyColumn(
                         Modifier.padding(horizontal = 16.dp),
                         state = suggestionsState,
-                        contentPadding = PaddingValues(top = searchBarHeight, bottom = 10.dp),
+                        contentPadding = PaddingValues(top = searchBarHeight, bottom = 10.dp + iosBottom),
                     ) {
                         items(searchScreenState.suggestYTItems) { item ->
                             SuggestItemRow(
@@ -549,7 +553,7 @@ fun SearchScreen(
                     ) {
                         LazyColumn(
                             state = historyState,
-                            contentPadding = PaddingValues(top = searchBarHeight, bottom = 10.dp),
+                            contentPadding = PaddingValues(top = searchBarHeight, bottom = 10.dp + iosBottom),
                         ) {
                             stickyHeader {
                                 Crossfade(
@@ -662,7 +666,7 @@ fun SearchScreen(
                                     .widthIn(max = 1100.dp)
                                     .padding(horizontal = 16.dp),
                             state = moodGridState,
-                            contentPadding = PaddingValues(top = searchBarHeight),
+                            contentPadding = PaddingValues(top = searchBarHeight, bottom = iosBottom),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
@@ -793,7 +797,7 @@ fun SearchScreen(
                                             contentPadding =
                                                 PaddingValues(
                                                     top = searchBarHeight,
-                                                    bottom = 10.dp,
+                                                    bottom = 10.dp + iosBottom,
                                                 ),
                                         ) {
                                             items(10) {
@@ -826,7 +830,7 @@ fun SearchScreen(
                                                                 start = 4.dp,
                                                                 end = 4.dp,
                                                                 top = searchBarHeight,
-                                                                bottom = 10.dp,
+                                                                bottom = 10.dp + iosBottom,
                                                             ),
                                                         state = resultsState,
                                                     ) {

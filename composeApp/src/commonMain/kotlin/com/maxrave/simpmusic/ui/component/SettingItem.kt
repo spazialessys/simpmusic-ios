@@ -255,9 +255,19 @@ private fun settingGroupColor(): Color =
 
 /** The group card's fill, translucent over the page; the settings search field wears it too. */
 @Composable
-internal fun settingGroupBackground(): Color = settingGroupColor().copy(alpha = 0.5f)
+internal fun settingGroupBackground(): Color =
+    if (getPlatform() == Platform.iOS) {
+        // iOS's inset grouped list: an opaque cell on the grouped page, not a translucent card.
+        // On black that is #1C1C1E, on #F2F2F7 it is white — and the page itself is the backdrop,
+        // so a translucent fill would either disappear in light mode or turn grey in dark.
+        if (LocalIsDarkTheme.current) Color(0xFF1C1C1E) else Color.White
+    } else {
+        settingGroupColor().copy(alpha = 0.5f)
+    }
 
-internal val SettingGroupShape = RoundedCornerShape(20.dp)
+// 12dp on iOS: the radius of an inset grouped list against 20dp's card. Read at the call sites as
+// a plain value, so the platform is resolved once, on first access.
+internal val SettingGroupShape = RoundedCornerShape(if (getPlatform() == Platform.iOS) 12.dp else 20.dp)
 private val SettingRowPaddingHorizontal = 16.dp
 private val SettingDividerThickness = 0.5.dp
 private val SettingGroupTopPadding = 24.dp

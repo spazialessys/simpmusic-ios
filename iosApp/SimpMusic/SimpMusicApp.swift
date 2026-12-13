@@ -130,6 +130,42 @@ struct ComposeRoot: UIViewControllerRepresentable {
 
 // MARK: - Native shell
 
+/// One tab of the native bar.
+///
+/// The id is the vocabulary Kotlin speaks (`IosShell.TAB_*`); the title arrives with it, already in
+/// the user's language, so no label is duplicated here. Only the SF Symbol is this side's business.
+struct NativeTab: Identifiable, Equatable {
+    let id: String
+    let title: String
+
+    var symbol: String {
+        switch id {
+        case "home": return "house.fill"
+        case "library": return "square.stack.fill"
+        case "mix": return "sparkles"
+        case "analytics": return "chart.bar.xaxis"
+        case "search": return "magnifyingglass"
+        default: return "circle"
+        }
+    }
+
+    /// Shown until Kotlin's first report lands, and if it never does.
+    static let fallback = [
+        NativeTab(id: "home", title: "Home"),
+        NativeTab(id: "library", title: "Library"),
+        NativeTab(id: "search", title: "Search"),
+    ]
+
+    /// "id|label,id|label" in bar order, as IosShellBridge.setTabsListener delivers it.
+    static func parse(_ csv: String) -> [NativeTab] {
+        csv.split(separator: ",").compactMap { entry in
+            let parts = entry.split(separator: "|", maxSplits: 1)
+            guard parts.count == 2 else { return nil }
+            return NativeTab(id: String(parts[0]), title: String(parts[1]))
+        }
+    }
+}
+
 /// State the native chrome shows, fed by Kotlin through `IosShellBridge`.
 ///
 /// A class, not `@Observable`, because the listeners are Objective-C blocks installed once: they
@@ -145,6 +181,8 @@ final class ShellModel: ObservableObject {
     @Published var isPlaying: Bool = false
     /// True on full-bleed screens (player, Wrapped), where the bar must not cover the content.
     @Published var chromeHidden: Bool = false
+    /// The tabs to show, in order, as pushed by the graph.
+    @Published var tabs: [NativeTab] = NativeTab.fallback
 
     private init() {
         IosShellBridge.shared.setSelectionListener(listener: { [weak self] id in
@@ -156,11 +194,18 @@ final class ShellModel: ObservableObject {
                 self.title = title
                 self.artist = artist
                 self.artwork = artwork
-                self.isPlaying = playing
+                // Kotlin's Boolean crosses as a boxed KotlinBoolean, not a Swift Bool.
+                self.isPlaying = playing.boolValue
             }
         })
         IosShellBridge.shared.setChromeHiddenListener(listener: { [weak self] hidden in
-            Task { @MainActor in self?.chromeHidden = hidden }
+            Task { @MainActor in self?.chromeHidden = hidden.boolValue }
+        })
+        IosShellBridge.shared.setTabsListener(listener: { [weak self] csv in
+            Task { @MainActor in
+                let tabs = NativeTab.parse(csv)
+                if !tabs.isEmpty { self?.tabs = tabs }
+            }
         })
     }
 
@@ -175,68 +220,95 @@ final class ShellModel: ObservableObject {
 /// The bar is two separate glass pieces, as in iOS 26's Phone app: one capsule with the tabs and a
 /// circle for search. `glassEffect` is UIKit's own Liquid Glass, so it refracts what Compose paints
 /// underneath — the one thing Compose cannot do for itself, since it renders through Skia.
+///
+/// Which is why the chrome is an overlay, not a row under the content: over a plain background iOS's
+/// glass is a grey slab with a bright rim, and only what lies behind it makes it read as glass. The
+/// height it covers goes back to Compose (IosShellBridge.setBottomInset) so screens keep their last
+/// row clear of it.
 struct RootShell: View {
     @StateObject private var shell = ShellModel.shared
 
     var body: some View {
-        VStack(spacing: 8) {
+        ZStack(alignment: .bottom) {
             ComposeRoot()
-                .ignoresSafeArea(.container, edges: .top)
+                .ignoresSafeArea(.container)
             if !shell.chromeHidden {
-                if !shell.title.isEmpty {
-                    MiniPlayerBar(shell: shell)
+                VStack(spacing: 8) {
+                    if !shell.title.isEmpty {
+                        MiniPlayerBar(shell: shell)
+                    }
+                    NativeTabBar(shell: shell)
                 }
-                NativeTabBar(shell: shell)
+                .padding(.bottom, 4)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    // The extra 8 clears the capsule's own margin, so a row of artwork does not
+                    // graze it while scrolling.
+                    IosShellBridge.shared.setBottomInset(points: Double(height) + 8)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .padding(.bottom, 4)
-        .background(Color(uiColor: .systemBackground))
         .animation(.snappy(duration: 0.28), value: shell.chromeHidden)
         .animation(.snappy(duration: 0.28), value: shell.title.isEmpty)
+        .onChange(of: shell.chromeHidden) { _, hidden in
+            if hidden { IosShellBridge.shared.setBottomInset(points: 0) }
+        }
     }
 }
 
-/// The tab bar: an Inizio/Libreria capsule plus a search circle, the geometry of iOS 26's Phone app.
+/// The tab bar: a capsule of tabs plus a search circle, the geometry of iOS 26's Phone app. Which
+/// tabs sit in the capsule comes from the graph, since Mix and Analytics come and go with the user's
+/// settings; Search always rides outside it, as its own circle.
 private struct NativeTabBar: View {
     @ObservedObject var shell: ShellModel
 
     var body: some View {
+        let pill = shell.tabs.filter { $0.id != "search" }
+        let search = shell.tabs.first { $0.id == "search" }
         HStack(spacing: 10) {
             HStack(spacing: 0) {
-                tab("home", "Inizio", "house.fill")
-                tab("library", "Libreria", "square.stack.fill")
+                ForEach(pill) { tab in
+                    button(for: tab)
+                }
             }
+            // The capsule takes what the circle leaves, as the Phone app's does, so the bar reads as
+            // one wide piece of glass rather than a pill floating in the middle.
             .padding(.horizontal, 6)
             .padding(.vertical, 6)
+            .frame(maxWidth: .infinity)
             .glassEffect(.regular.interactive(true), in: .capsule)
 
-            Button {
-                shell.select("search")
-            } label: {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(shell.selection == "search" ? Color.accentColor : Color.primary)
-                    .frame(width: 50, height: 50)
-                    .contentShape(Circle())
+            if let search {
+                Button {
+                    shell.select(search.id)
+                } label: {
+                    Image(systemName: search.symbol)
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(shell.selection == search.id ? Color.accentColor : Color.primary)
+                        .frame(width: 50, height: 50)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(true), in: .circle)
             }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(true), in: .circle)
         }
         .padding(.horizontal, 16)
     }
 
-    private func tab(_ id: String, _ title: String, _ symbol: String) -> some View {
+    private func button(for tab: NativeTab) -> some View {
         Button {
-            shell.select(id)
+            shell.select(tab.id)
         } label: {
             VStack(spacing: 3) {
-                Image(systemName: symbol)
+                Image(systemName: tab.symbol)
                     .font(.system(size: 20, weight: .semibold))
-                Text(title)
+                Text(tab.title)
                     .font(.caption2.weight(.medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
-            .foregroundStyle(shell.selection == id ? Color.accentColor : Color.primary)
-            .frame(minWidth: 86)
+            .foregroundStyle(shell.selection == tab.id ? Color.accentColor : Color.primary)
+            .frame(maxWidth: .infinity)
             .padding(.vertical, 4)
             .contentShape(Rectangle())
         }

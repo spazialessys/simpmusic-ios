@@ -19,6 +19,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
@@ -50,6 +53,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
@@ -103,6 +107,7 @@ import com.maxrave.simpmusic.ui.navigation.destination.list.PlaylistDestination
 import com.maxrave.simpmusic.ui.navigation.destination.player.FullscreenDestination
 import com.maxrave.simpmusic.ui.navigation.destination.search.SearchDestination
 import com.maxrave.simpmusic.ui.shell.IosShell
+import com.maxrave.simpmusic.ui.shell.LocalIosBottomInset
 import com.maxrave.simpmusic.ui.navigation.graph.AppNavigationGraph
 import com.maxrave.simpmusic.ui.screen.MiniPlayer
 import com.maxrave.simpmusic.ui.screen.other.UnofficialBuildScreen
@@ -143,11 +148,16 @@ import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 import simpmusic.composeapp.generated.resources.Res
+import simpmusic.composeapp.generated.resources.analytics
 import simpmusic.composeapp.generated.resources.cancel
 import simpmusic.composeapp.generated.resources.do_not_show_again
 import simpmusic.composeapp.generated.resources.download
 import simpmusic.composeapp.generated.resources.good_night
+import simpmusic.composeapp.generated.resources.home
+import simpmusic.composeapp.generated.resources.library
+import simpmusic.composeapp.generated.resources.mix
 import simpmusic.composeapp.generated.resources.notification
+import simpmusic.composeapp.generated.resources.search
 import simpmusic.composeapp.generated.resources.settings
 import simpmusic.composeapp.generated.resources.sleep_timer_off
 import simpmusic.composeapp.generated.resources.this_app_needs_to_access_your_notification
@@ -557,6 +567,7 @@ fun App(
                 IosShell.onOpenNowPlaying = null
                 IosShell.onPlayPause = null
                 IosShell.onChromeHiddenChanged = null
+                IosShell.onTabsChanged = null
             }
         }
         // The mini player is SwiftUI now, so its content is pushed across on every change rather
@@ -572,6 +583,26 @@ fun App(
             )
         }
         LaunchedEffect(isInFullscreen) { IosShell.reportChromeHidden(isInFullscreen) }
+        // Which tabs the bar shows, and what each is called in the user's language: two of the five
+        // come and go with the user's settings (Mix with a YouTube login, Analytics with local
+        // tracking), so the native bar cannot be a constant, and its labels live in the resources.
+        val homeTabLabel = stringResource(Res.string.home)
+        val libraryTabLabel = stringResource(Res.string.library)
+        val mixTabLabel = stringResource(Res.string.mix)
+        val analyticsTabLabel = stringResource(Res.string.analytics)
+        val searchTabLabel = stringResource(Res.string.search)
+        LaunchedEffect(showMixForYouTab, showAnalyticsTab, homeTabLabel, libraryTabLabel, mixTabLabel, analyticsTabLabel, searchTabLabel) {
+            IosShell.reportTabs(
+                buildList {
+                    // The order the Compose bar uses, search last: it is the circle beside it.
+                    add(IosShell.TAB_HOME to homeTabLabel)
+                    if (showMixForYouTab) add(IosShell.TAB_MIX to mixTabLabel)
+                    if (showAnalyticsTab) add(IosShell.TAB_ANALYTICS to analyticsTabLabel)
+                    add(IosShell.TAB_LIBRARY to libraryTabLabel)
+                    add(IosShell.TAB_SEARCH to searchTabLabel)
+                },
+            )
+        }
         LaunchedEffect(navBackStackEntry) {
             val destination = navBackStackEntry?.destination
             val tab =
@@ -881,6 +912,24 @@ fun App(
                                                 },
                                             ).hazeSource(hazeState),
                                     ) {
+                                        // The native bar floats over Compose (IosShell.bottomInset),
+                                        // so its height is added to the padding the screens scroll
+                                        // to: the content passes under the glass — the only way
+                                        // UIKit's glass has something to refract — and still comes
+                                        // to rest above it.
+                                        val graphInnerPadding =
+                                            if (getPlatform() == Platform.iOS && IosShell.bottomInset > 0f) {
+                                                with(LocalLayoutDirection.current) {
+                                                    PaddingValues(
+                                                        start = innerPadding.calculateStartPadding(this),
+                                                        top = innerPadding.calculateTopPadding(),
+                                                        end = innerPadding.calculateEndPadding(this),
+                                                        bottom = innerPadding.calculateBottomPadding() + IosShell.bottomInset.dp,
+                                                    )
+                                                }
+                                            } else {
+                                                innerPadding
+                                            }
                                         CompositionLocalProvider(
                                             LocalAppDialogOpen provides appDialogOpen,
                                             LocalNowPlayingOpen provides isShowNowPlaylistScreen,
@@ -888,9 +937,10 @@ fun App(
                                             // Glass action sheets opened from these screens refract it.
                                             LocalAppBackdrop provides backdrop,
                                             LocalAppWindowHeight provides LocalWindowInfo.current.containerSize.height,
+                                            LocalIosBottomInset provides IosShell.bottomInset.dp,
                                         ) {
                                             AppNavigationGraph(
-                                                innerPadding = innerPadding,
+                                                innerPadding = graphInnerPadding,
                                                 navController = navController,
                                                 hideNavBar = {
                                                     isNavBarVisible = false
