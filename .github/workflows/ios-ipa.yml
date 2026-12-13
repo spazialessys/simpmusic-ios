@@ -38,10 +38,11 @@ permissions:
 jobs:
   build-ipa:
     name: Build unsigned IPA
-    # The macOS 27 image with Xcode 27 is `xcode-27-arm64`; plain `xcode-27` is not a runner that
-    # exists, and a job asking for it queues until GitHub cancels it ("not acquired by Runner of type
-    # hosted"), which is exactly what happened on 2026-12-13.
-    runs-on: xcode-27-arm64
+    # macos-26 (arm64, Xcode 26.6 by default) is the GA image and always has capacity; its iOS 26
+    # SDK is all this build needs, since the deployment target is 26.0. The Xcode 27 image
+    # (`xcode-27`) exists, but three jobs asking for it on 2026-12-13 were never acquired and were
+    # cancelled after 15 minutes ("not acquired by Runner of type hosted"), so it is not usable yet.
+    runs-on: macos-26
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v6
@@ -57,7 +58,14 @@ jobs:
 
       - name: Select Xcode
         run: |
-          sudo xcode-select -s /Applications/Xcode_27.2.app
+          # Xcode 27 if the image has it, otherwise the newest 26 on the GA macOS 26 image. The
+          # project's deployment target is 26.0, so the iOS 26 SDK in Xcode 26.6 builds all of it.
+          set -euo pipefail
+          if [ -d /Applications/Xcode_27.2.app ]; then
+            sudo xcode-select -s /Applications/Xcode_27.2.app
+          else
+            sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          fi
           xcodebuild -version
 
       - name: Read versions
