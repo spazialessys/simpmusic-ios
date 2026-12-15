@@ -37,15 +37,21 @@ permissions:
 
 jobs:
   build-ipa:
-    name: Build unsigned IPA
-    # macos-15 (Intel, Xcode 26.3 installed) is used instead of macos-26: between 2026-12-13 and
-    # 2026-12-15 thirty consecutive jobs on macos-26 and xcode-27 were never acquired by a hosted
-    # runner ("The job was not acquired by Runner of type hosted even after multiple attempts",
-    # cancelled after 15 minutes, zero steps run), with GitHub itself annotating "Due to capacity
-    # constraints, jobs targeting macOS arm64 runners may experience longer queue times".
-    # macos-15 still ships Xcode 26.x, which is all this build needs (deployment target 26.0).
-    runs-on: macos-15
+    name: Build unsigned IPA (${{ matrix.os }})
+    # Three images in parallel, because since 2026-12-13 GitHub has not been able to hand out a
+    # single macOS machine on demand: thirty consecutive jobs on macos-26 and xcode-27 were cancelled
+    # after 15 minutes with zero steps run ("The job was not acquired by Runner of type hosted"),
+    # while a Linux job in the same account started in two seconds and a macOS hello-world probe
+    # queued forever. GitHub itself annotates "Due to capacity constraints, jobs targeting macOS
+    # arm64 runners may experience longer queue times". Asking three pools at once triples the chance
+    # that one of them has a free machine; the first job to finish uploads the IPA.
+    # Revert to a single label once GitHub's macOS capacity is healthy again.
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26, xcode-27]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -60,14 +66,11 @@ jobs:
 
       - name: Select Xcode
         run: |
-          # Xcode 27 if the image has it, otherwise the newest 26 on the GA macOS 26 image. The
-          # project's deployment target is 26.0, so the iOS 26 SDK in Xcode 26.6 builds all of it.
+          # Newest numbered Xcode on whichever image the matrix gave us (26.x on macOS 15/26,
+          # 27.x on the xcode-27 image). The project's deployment target is 26.0, so any Xcode
+          # with the iOS 26 SDK builds all of it.
           set -euo pipefail
-          if [ -d /Applications/Xcode_27.2.app ]; then
-            sudo xcode-select -s /Applications/Xcode_27.2.app
-          else
-            sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
-          fi
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_[0-9]*.app | sort -V | tail -1)"
           xcodebuild -version
 
       - name: Read versions
@@ -161,6 +164,6 @@ jobs:
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: ios-ipa
+          name: ios-ipa-${{ matrix.os }}
           path: dist/${{ steps.ipa.outputs.name }}
           if-no-files-found: error
