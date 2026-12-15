@@ -1,0 +1,26 @@
+name: Runner probe
+
+# Diagnostic only: asks GitHub for one Linux and one Intel macOS machine and prints hello.
+# If the Linux job runs and the macOS job is cancelled after 15 minutes without a runner,
+# the problem is macOS capacity on GitHub's side, not this repository's build.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: probe ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15, macos-26]
+    steps:
+      - name: hello
+        run: |
+          uname -a
+          xcodebuild -version || true

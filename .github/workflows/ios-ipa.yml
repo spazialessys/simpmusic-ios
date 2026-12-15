@@ -38,11 +38,13 @@ permissions:
 jobs:
   build-ipa:
     name: Build unsigned IPA
-    # macos-26 (arm64, Xcode 26.6 by default) is the GA image and always has capacity; its iOS 26
-    # SDK is all this build needs, since the deployment target is 26.0. The Xcode 27 image
-    # (`xcode-27`) exists, but three jobs asking for it on 2026-12-13 were never acquired and were
-    # cancelled after 15 minutes ("not acquired by Runner of type hosted"), so it is not usable yet.
-    runs-on: macos-26
+    # macos-15 (Intel, Xcode 26.3 installed) is used instead of macos-26: between 2026-12-13 and
+    # 2026-12-15 thirty consecutive jobs on macos-26 and xcode-27 were never acquired by a hosted
+    # runner ("The job was not acquired by Runner of type hosted even after multiple attempts",
+    # cancelled after 15 minutes, zero steps run), with GitHub itself annotating "Due to capacity
+    # constraints, jobs targeting macOS arm64 runners may experience longer queue times".
+    # macos-15 still ships Xcode 26.x, which is all this build needs (deployment target 26.0).
+    runs-on: macos-15
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v6
