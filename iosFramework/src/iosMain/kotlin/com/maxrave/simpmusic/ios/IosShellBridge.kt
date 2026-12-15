@@ -31,6 +31,11 @@ object IosShellBridge {
         IosShell.onGlassTintChanged = listener
     }
 
+    /** "RRGGBB": the app's resolved accent colour, for the native bar's selected tab. */
+    fun setAccentColorListener(listener: ((String) -> Unit)?) {
+        IosShell.onAccentColorChanged = listener
+    }
+
     fun setChromeHiddenListener(listener: ((Boolean) -> Unit)?) {
         IosShell.onChromeHiddenChanged = listener
     }

@@ -189,6 +189,20 @@ final class ShellModel: ObservableObject {
     @Published var tabs: [NativeTab] = NativeTab.fallback
     /// The Settings slider's Liquid Glass value, 0 (clear) to 1 (tinted); 0.5 is the stock look.
     @Published var glassTint: Float = 0.5
+    /// The Compose theme's resolved accent, "RRGGBB"; empty until the first report lands.
+    @Published var accentHex: String = ""
+
+    /// The accent the native bar paints the selected tab with, matching the Compose UI.
+    var accentColor: Color {
+        guard accentHex.count == 6, let rgb = UInt32(accentHex, radix: 16) else {
+            return Color.accentColor
+        }
+        return Color(
+            red: Double((rgb >> 16) & 0xFF) / 255.0,
+            green: Double((rgb >> 8) & 0xFF) / 255.0,
+            blue: Double(rgb & 0xFF) / 255.0
+        )
+    }
 
     private init() {
         IosShellBridge.shared.setSelectionListener(listener: { [weak self] id in
@@ -209,6 +223,9 @@ final class ShellModel: ObservableObject {
             // The bridge sends the slider as text: a Kotlin Float in a function type crosses as a
             // boxed KotlinFloat, a String always arrives as a Swift String.
             Task { @MainActor in self?.glassTint = Float(tint) ?? 0.5 }
+        })
+        IosShellBridge.shared.setAccentColorListener(listener: { [weak self] hex in
+            Task { @MainActor in self?.accentHex = hex }
         })
         IosShellBridge.shared.setChromeHiddenListener(listener: { [weak self] hidden in
             Task { @MainActor in self?.chromeHidden = hidden.boolValue }
@@ -357,7 +374,7 @@ private struct NativeTabBar: View {
                 } label: {
                     Image(systemName: search.symbol)
                         .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(shell.selection == search.id ? Color.accentColor : Color.primary)
+                        .foregroundStyle(shell.selection == search.id ? shell.accentColor : Color.primary)
                         .frame(width: 50, height: 50)
                         .contentShape(Circle())
                 }
@@ -406,7 +423,7 @@ private struct NativeTabBar: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
-        .foregroundStyle(isHighlighted ? Color.accentColor : Color.primary)
+        .foregroundStyle(isHighlighted ? shell.accentColor : Color.primary)
         .frame(maxWidth: .infinity)
         .padding(.vertical, 4)
         .accessibilityElement(children: .ignore)

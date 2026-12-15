@@ -1146,36 +1146,32 @@ fun SettingScreen(
                                 }
                                 add(DataStoreManager.THEME_COLOR_CUSTOM to stringResource(Res.string.theme_color_custom))
                             }
-                        // iOS draws Apple's system palette (iosColorScheme), so a seed colour has nothing
-                        // to tint there. Hidden rather than left as a switch that does nothing.
-                        if (getPlatform() != Platform.iOS) {
-                            SettingItem(
-                                title = stringResource(Res.string.theme_color),
-                                subtitle = colorSourceLabels.firstOrNull { it.first == themeColorSource }?.second ?: "",
-                                onClick = {
-                                    viewModel.setAlertData(
-                                        SettingAlertState(
-                                            title = runBlocking { getString(Res.string.theme_color) },
-                                            selectOne =
-                                                SettingAlertState.SelectData(
-                                                    listSelect = colorSourceLabels.map { (it.first == themeColorSource) to it.second },
-                                                ),
-                                            confirm =
-                                                runBlocking { getString(Res.string.change) } to { state ->
-                                                    val selected = state.selectOne?.getSelected()
-                                                    colorSourceLabels.firstOrNull { it.second == selected }?.first?.let {
-                                                        sharedViewModel.setThemeColorSource(it)
-                                                        if (it == DataStoreManager.THEME_COLOR_CUSTOM) {
-                                                            showColorPickerDialog = true
-                                                        }
+                        SettingItem(
+                            title = stringResource(Res.string.theme_color),
+                            subtitle = colorSourceLabels.firstOrNull { it.first == themeColorSource }?.second ?: "",
+                            onClick = {
+                                viewModel.setAlertData(
+                                    SettingAlertState(
+                                        title = runBlocking { getString(Res.string.theme_color) },
+                                        selectOne =
+                                            SettingAlertState.SelectData(
+                                                listSelect = colorSourceLabels.map { (it.first == themeColorSource) to it.second },
+                                            ),
+                                        confirm =
+                                            runBlocking { getString(Res.string.change) } to { state ->
+                                                val selected = state.selectOne?.getSelected()
+                                                colorSourceLabels.firstOrNull { it.second == selected }?.first?.let {
+                                                    sharedViewModel.setThemeColorSource(it)
+                                                    if (it == DataStoreManager.THEME_COLOR_CUSTOM) {
+                                                        showColorPickerDialog = true
                                                     }
-                                                },
-                                            dismiss = runBlocking { getString(Res.string.cancel) },
-                                        ),
-                                    )
-                                },
-                            )
-                        }
+                                                }
+                                            },
+                                        dismiss = runBlocking { getString(Res.string.cancel) },
+                                    ),
+                                )
+                            },
+                        )
                         if (themeColorSource == DataStoreManager.THEME_COLOR_CUSTOM) {
                             SettingItem(
                                 title = stringResource(Res.string.custom_color),
@@ -3145,14 +3141,14 @@ fun SettingScreen(
                         title = stringResource(Res.string.author),
                         subtitle = stringResource(Res.string.maxrave_dev),
                         onClick = {
-                            uriHandler.openUri("https://github.com/maxrave-dev")
+                            uriHandler.openUri("https://github.com/spazialessys")
                         },
                     )
                     SettingItem(
                         title = stringResource(Res.string.follow_me_on_x),
-                        subtitle = "@maxrave_dev",
+                        subtitle = "@spazialessys",
                         onClick = {
-                            uriHandler.openUri("https://x.com/maxrave_dev")
+                            uriHandler.openUri("https://x.com/spazialessys")
                         },
                     )
                     SettingItem(
@@ -3173,7 +3169,7 @@ fun SettingScreen(
                         title = stringResource(Res.string.buy_me_a_coffee),
                         subtitle = stringResource(Res.string.donation),
                         onClick = {
-                            uriHandler.openUri("https://github.com/sponsors/maxrave-dev")
+                            uriHandler.openUri("https://github.com/sponsors/spazialessys")
                         },
                     )
                     SettingItem(

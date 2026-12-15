@@ -14,6 +14,7 @@ import androidx.compose.material3.RippleConfiguration
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -24,6 +25,7 @@ import com.maxrave.simpmusic.Platform
 import com.maxrave.simpmusic.expect.ui.SystemBarAppearanceEffect
 import com.maxrave.simpmusic.expect.ui.platformDynamicColorScheme
 import com.maxrave.simpmusic.getPlatform
+import com.maxrave.simpmusic.ui.shell.IosShell
 
 /**
  * Semantic colors that sit outside the Material 3 ColorScheme.
@@ -151,6 +153,13 @@ private fun ColorScheme.withNeutralLightSurfaces(): ColorScheme =
         inverseOnSurface = Color(0xFFF1F1F1),
     )
 
+/** "RRGGBB" uppercase, the form SwiftUI parses back into a `Color`. */
+private fun Color.toRgbHex(): String {
+    fun part(value: Float): String =
+        (value * 255f + 0.5f).toInt().coerceIn(0, 255).toString(16).padStart(2, '0')
+    return (part(red) + part(green) + part(blue)).uppercase()
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun AppTheme(
@@ -182,13 +191,21 @@ fun AppTheme(
             seed
         }
     // iOS takes Apple's system palette, not a tonal palette derived from the seed: see iosColorScheme.
-    // The seed, the wallpaper colours and the "Theme colour" setting stay Android/Desktop concerns.
+    // The seed, the wallpaper colours and the "Theme colour" setting stay Android/Desktop concerns,
+    // except for a custom accent: iOS keeps Apple's near-neutral surfaces and only derives the
+    // accent roles (primary and its containers) from the chosen colour.
     // Light pins the neutrals to a neutral-grey ramp (the seed otherwise tints them warm/cream);
     // dark keeps the generated neutrals as they are.
+    val iosAccent =
+        if (isIOS && themeColorSource == DataStoreManager.THEME_COLOR_CUSTOM) {
+            customThemeColor
+        } else {
+            null
+        }
     val colorScheme =
         wallpaperScheme
             ?: if (isIOS) {
-                iosColorScheme(isDark)
+                iosColorScheme(isDark, iosAccent)
             } else {
                 rememberDynamicColorScheme(
                     seedColor = seedColor,
@@ -199,13 +216,18 @@ fun AppTheme(
                     modifyColorScheme = { cs -> if (isDark) cs else cs.withNeutralLightSurfaces() },
                 )
             }
+    // The native SwiftUI chrome (tab bar selection) draws its own glass outside Compose, so the
+    // resolved accent has to cross the bridge as a plain RRGGBB string.
+    LaunchedEffect(isIOS, colorScheme.primary) {
+        if (isIOS) IosShell.reportAccentColor(colorScheme.primary.toRgbHex())
+    }
     // Immersive screens stay dark even at light theme (see [ForceDarkContent]). Resolve their scheme
     // once here instead of letting every such subtree build a palette of its own.
     val forcedDarkScheme =
         if (isDark) {
             colorScheme
         } else if (isIOS) {
-            iosColorScheme(true)
+            iosColorScheme(true, iosAccent)
         } else {
             rememberDynamicColorScheme(
                 seedColor = seedColor,

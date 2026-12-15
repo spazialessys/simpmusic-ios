@@ -65,6 +65,15 @@ object IosShell {
     var onGlassTintChanged: ((String) -> Unit)? = null
 
     /**
+     * Installed by Swift: the app's resolved accent colour, as `RRGGBB`.
+     *
+     * The native tab bar sits outside Compose, so it cannot read [MaterialTheme.colorScheme] and
+     * used to stay system blue while the rest of the app followed the user's custom theme colour.
+     * [com.maxrave.simpmusic.ui.theme.AppTheme] pushes the resolved `primary` here on every change.
+     */
+    var onAccentColorChanged: ((String) -> Unit)? = null
+
+    /**
      * Installed by Swift: true while the graph shows a full-bleed screen (the player, Wrapped), where
      * the native bar must get out of the way. Compose already hides its own bar at that point.
      */
@@ -135,6 +144,11 @@ object IosShell {
         // KotlinFloat, and the exact boxing differs between Xcode versions; a String crosses as a
         // String and Swift parses it back.
         onGlassTintChanged?.invoke(value.toString())
+    }
+
+    /** The resolved accent colour, "RRGGBB"; see [onAccentColorChanged]. */
+    fun reportAccentColor(hex: String) {
+        onAccentColorChanged?.invoke(hex)
     }
 }
 

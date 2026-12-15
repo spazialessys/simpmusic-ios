@@ -2,6 +2,7 @@ package com.maxrave.simpmusic.ui.component
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -28,6 +29,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.intl.Locale
 import androidx.compose.ui.text.toUpperCase
@@ -83,10 +85,21 @@ fun SettingItem(
                     strokeWidth = SettingDividerThickness.toPx(),
                 )
             }.then(
-                if (onClick != null && isEnable) {
-                    Modifier.clickable { onClick.invoke() }
-                } else {
-                    Modifier
+                when {
+                    // A switch row toggles from anywhere on the row, as in iOS Settings: the trailing
+                    // switch is its indicator, not the only 52dp-wide target. On iPhone the small
+                    // Material switch was also easy to hit a few points off, which made whole groups
+                    // of settings feel stuck; the row is a full-width, reliable target.
+                    switch != null ->
+                        Modifier.toggleable(
+                            value = switch.first,
+                            enabled = isEnable,
+                            role = Role.Switch,
+                            onValueChange = { switch.second.invoke(it) },
+                        )
+
+                    onClick != null && isEnable -> Modifier.clickable { onClick.invoke() }
+                    else -> Modifier
                 },
             ).then(
                 if (!isEnable) {
@@ -138,9 +151,9 @@ fun SettingItem(
                 Switch(
                     modifier = Modifier.wrapContentWidth(),
                     checked = switch.first,
-                    onCheckedChange = {
-                        switch.second.invoke(it)
-                    },
+                    // The row above owns the toggle; a null callback keeps the switch a pure
+                    // indicator so taps on it fall through to the row instead of being handled twice.
+                    onCheckedChange = null,
                     enabled = isEnable,
                 )
             }

@@ -6,6 +6,8 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 
 /**
@@ -25,8 +27,61 @@ import androidx.compose.ui.unit.dp
  *
  * Kept in commonMain rather than iosMain because [AppTheme] resolves the scheme before any
  * platform-specific code runs, and the values are plain Compose colours.
+ *
+ * When the user picked a custom accent ([accent] non-null), the neutrals still come from Apple's
+ * palette — the surfaces stay near-neutral grey, as iOS expects — while the accent roles are
+ * derived from that seed exactly as UIKit's tint colour would tint controls. A seed that is too
+ * dark for dark mode is lifted, one too light for light mode is deepened, and `onPrimary` flips
+ * to a dark ink when the accent itself is bright enough that white text would vanish.
  */
-internal fun iosColorScheme(isDark: Boolean): ColorScheme = if (isDark) IosDarkScheme else IosLightScheme
+internal fun iosColorScheme(
+    isDark: Boolean,
+    accent: Color? = null,
+): ColorScheme {
+    val base = if (isDark) IosDarkScheme else IosLightScheme
+    return if (accent == null) base else base.withAccent(accent, isDark)
+}
+
+private fun ColorScheme.withAccent(
+    seed: Color,
+    isDark: Boolean,
+): ColorScheme {
+    val lum = seed.luminance()
+    val primary =
+        if (isDark) {
+            // Near-black seeds disappear on the OLED black background: lift them toward white.
+            if (lum < 0.16f) {
+                lerp(seed, Color.White, ((0.16f - lum) / 0.16f * 0.40f).coerceIn(0f, 0.45f))
+            } else {
+                seed
+            }
+        } else {
+            // Very light seeds nearly vanish on white surfaces: deepen them toward black.
+            if (lum > 0.40f) {
+                lerp(seed, Color.Black, ((lum - 0.40f) / 0.60f * 0.38f).coerceIn(0f, 0.40f))
+            } else {
+                seed
+            }
+        }
+    // WCAG crossover: white and black ink contrast equally around L ≈ 0.179.
+    val onPrimary = if (primary.luminance() > 0.179f) Color(0xFF1C1C1E) else Color.White
+    // Containers are the same hue pulled into the surface's tonal range, as Apple does for its
+    // tinted fills (light blue fill / dark blue ink in light, inverted in dark).
+    val primaryContainer =
+        if (isDark) lerp(primary, Color.Black, 0.70f) else lerp(primary, Color.White, 0.80f)
+    val onPrimaryContainer =
+        if (isDark) lerp(primary, Color.White, 0.78f) else lerp(primary, Color.Black, 0.55f)
+    val inversePrimary =
+        if (isDark) lerp(primary, Color.Black, 0.28f) else lerp(primary, Color.White, 0.45f)
+    return copy(
+        primary = primary,
+        onPrimary = onPrimary,
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = onPrimaryContainer,
+        inversePrimary = inversePrimary,
+        surfaceTint = primary,
+    )
+}
 
 /**
  * iOS corner radii for the Material shape roles.

@@ -139,7 +139,7 @@
     <string name="about_us">Over ons</string>
     <string name="version">Versie</string>
     <string name="github">GitHub</string>
-    <string name="maxrave_dev">maxrave-dev</string>
+    <string name="maxrave_dev">spazialessys</string>
     <string name="follow_me_on_x">Volg me op X</string>
     <string name="buy_me_a_coffee">Koop een koffie</string>
     <string name="developer_blog">Ontwikkelaarsblog</string>
@@ -305,7 +305,7 @@
     <string name="older_first">Oudste eerst</string>
     <string name="newer_first">Nieuwste eerst</string>
     <string name="added_date">Datum toegevoegd</string>
-    <string name="credit_app">Een eenvoudige muziekapp met YouTube Music als backend \n\nSimpMusic is een opensourceproject om muziek van YouTube en YouTube Music te streamen zonder advertenties en tracking. SimpMusic biedt veel functies:\n\n - Muziek streamen \n - Gesynchroniseerde songteksten\n - Persoonlijke gegevens\n - enz… \n\nSimpMusic is altijd gratis en zonder advertenties\n\nGemaakt met ❤️ door Tuan Minh Nguyen Duc (maxrave-dev)</string>
+    <string name="credit_app">Een eenvoudige muziekapp met YouTube Music als backend \n\nSimpMusic is een opensourceproject om muziek van YouTube en YouTube Music te streamen zonder advertenties en tracking. SimpMusic biedt veel functies:\n\n - Muziek streamen \n - Gesynchroniseerde songteksten\n - Persoonlijke gegevens\n - enz… \n\nSimpMusic is altijd gratis en zonder advertenties\n\nGemaakt met ❤️ door Tuan Minh Nguyen Duc (spazialessys)</string>
     <string name="issue_tracker">Issuetracker</string>
     <string name="featured_playlists">Uitgelichte afspeellijsten</string>
     <string name="featured_inArtist">Te zien op</string>
