@@ -287,19 +287,63 @@ struct RootShell: View {
 /// The tab bar: a capsule of tabs plus a search circle, the geometry of iOS 26's Phone app. Which
 /// tabs sit in the capsule comes from the graph, since Mix and Analytics come and go with the user's
 /// settings; Search always rides outside it, as its own circle.
+///
+/// The capsule answers to one hand-rolled gesture instead of a row of buttons: a tap selects the
+/// tab under the finger, while a horizontal drag scrubs the selection pill along the row, the way
+/// WhatsApp's iOS 26 bar does. The pill is its own Liquid Glass lens riding on the bar's glass (the
+/// bar's glass and the tabs' look are unchanged): it follows the finger frame by frame, highlights
+/// and tints the tab nearest to its centre, ticks with a selection haptic at every crossing, and
+/// springs onto the destination when released.
 private struct NativeTabBar: View {
     @ObservedObject var shell: ShellModel
     @Environment(\.colorScheme) private var colorScheme
 
+    /// The tabs row inside the capsule, measured so the pill can be laid out in equal slots.
+    @State private var rowSize: CGSize = .zero
+    /// Where the finger first touched, in the row's coordinates; nil when no touch is active.
+    @State private var touchStartX: CGFloat?
+    /// The pill's centre at the moment the drag began, so it moves relative to where it was.
+    @State private var dragOriginCenter: CGFloat = 0
+    /// The pill's centre while dragging; nil at rest, when the pill rests on the active tab's slot.
+    @State private var dragCenter: CGFloat?
+    /// True once the touch has moved past the tap threshold.
+    @State private var isDragging = false
+
+    private let pillInset: CGFloat = 2
+    private let dragThreshold: CGFloat = 8
+
     var body: some View {
         let pill = shell.tabs.filter { $0.id != "search" }
         let search = shell.tabs.first { $0.id == "search" }
+        let slot = pill.isEmpty ? 0 : rowSize.width / CGFloat(pill.count)
+        let activeIndex = pill.firstIndex { $0.id == shell.selection }
+        let highlightIndex: Int? = {
+            if let x = dragCenter, slot > 0, !pill.isEmpty {
+                return nearestIndex(to: x, slot: slot, count: pill.count)
+            }
+            return activeIndex
+        }()
+        let highlightId = highlightIndex.map { pill[$0].id } ?? ""
+
         HStack(spacing: 10) {
             HStack(spacing: 0) {
                 ForEach(pill) { tab in
-                    button(for: tab)
+                    tabLabel(for: tab, isHighlighted: tab.id == highlightId)
                 }
             }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                rowSize = size
+            }
+            .background(alignment: .leading) {
+                if slot > 0, let index = highlightIndex {
+                    let center = dragCenter ?? ((CGFloat(index) + 0.5) * slot)
+                    tabPill(at: center, slot: slot)
+                }
+            }
+            .gesture(tabGesture(pill: pill, slot: slot))
+            .sensoryFeedback(.selection, trigger: highlightId)
             // The capsule takes what the circle leaves, as the Phone app's does, so the bar reads as
             // one wide piece of glass rather than a pill floating in the middle.
             .padding(.horizontal, 6)
@@ -324,24 +368,107 @@ private struct NativeTabBar: View {
         .padding(.horizontal, 16)
     }
 
-    private func button(for tab: NativeTab) -> some View {
-        Button {
-            shell.select(tab.id)
-        } label: {
-            VStack(spacing: 3) {
-                Image(systemName: tab.symbol)
-                    .font(.system(size: 20, weight: .semibold))
-                Text(tab.title)
-                    .font(.caption2.weight(.medium))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-            .foregroundStyle(shell.selection == tab.id ? Color.accentColor : Color.primary)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 4)
-            .contentShape(Rectangle())
+    /// The selection pill: a Liquid Glass lens a little darker on dark glass (a little brighter on
+    /// light glass) than the bar, so it reads as a lens resting on it. Its material still follows
+    /// the Settings slider through `ShellModel.glass(for:)`.
+    private var pillGlass: Glass {
+        let base = shell.glass(for: colorScheme)
+        return colorScheme == .dark
+            ? base.tint(Color.black.opacity(0.28))
+            : base.tint(Color.white.opacity(0.55))
+    }
+
+    @ViewBuilder
+    private func tabPill(at center: CGFloat, slot: CGFloat) -> some View {
+        let width = max(slot - pillInset * 2, 1)
+        Color.clear
+            .frame(width: width, height: rowSize.height)
+            .glassEffect(pillGlass, in: Capsule())
+            // A hair of growth while held, as if the lens were being lifted off the bar.
+            .scaleEffect(isDragging ? 1.05 : 1)
+            .offset(x: center - slot / 2 + pillInset)
+            // While the finger is down the pill is pinned to it (no animation); at rest and on
+            // release the spring carries it onto the slot, so a release snaps and a tap glides.
+            .animation(
+                dragCenter == nil ? Animation.spring(response: 0.34, dampingFraction: 0.78) : nil,
+                value: center
+            )
+            .animation(.spring(response: 0.22, dampingFraction: 0.7), value: isDragging)
+            .allowsHitTesting(false)
+    }
+
+    private func tabLabel(for tab: NativeTab, isHighlighted: Bool) -> some View {
+        VStack(spacing: 3) {
+            Image(systemName: tab.symbol)
+                .font(.system(size: 20, weight: .semibold))
+            Text(tab.title)
+                .font(.caption2.weight(.medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
-        .buttonStyle(.plain)
+        .foregroundStyle(isHighlighted ? Color.accentColor : Color.primary)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(tab.title)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction {
+            shell.select(tab.id)
+        }
+    }
+
+    /// Tap picks the slot under the finger; a drag past `dragThreshold` hands the pill to the finger.
+    private func tabGesture(pill: [NativeTab], slot: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                guard !pill.isEmpty, slot > 0 else { return }
+                if touchStartX == nil {
+                    touchStartX = value.startLocation.x
+                    let active = pill.firstIndex { $0.id == shell.selection }
+                    let resting = active.map { (CGFloat($0) + 0.5) * slot } ?? value.startLocation.x
+                    dragOriginCenter = clampCenter(resting, slot: slot)
+                }
+                if !isDragging, abs(value.translation.width) >= dragThreshold {
+                    isDragging = true
+                }
+                if isDragging {
+                    dragCenter = clampCenter(dragOriginCenter + value.translation.width, slot: slot)
+                }
+            }
+            .onEnded { value in
+                defer {
+                    touchStartX = nil
+                    dragCenter = nil
+                    isDragging = false
+                }
+                guard !pill.isEmpty, slot > 0 else { return }
+                let wasDragging = isDragging
+                let index: Int
+                if wasDragging, let center = dragCenter {
+                    index = nearestIndex(to: center, slot: slot, count: pill.count)
+                } else {
+                    index = slotIndex(at: value.startLocation.x, slot: slot, count: pill.count)
+                }
+                if wasDragging || pill[index].id != shell.selection {
+                    shell.select(pill[index].id)
+                }
+            }
+    }
+
+    private func clampCenter(_ x: CGFloat, slot: CGFloat) -> CGFloat {
+        guard slot > 0 else { return x }
+        let half = slot / 2
+        return min(max(x, half), max(half, rowSize.width - half))
+    }
+
+    private func slotIndex(at x: CGFloat, slot: CGFloat, count: Int) -> Int {
+        let raw = Int((x / slot).rounded(.down))
+        return min(max(raw, 0), max(count - 1, 0))
+    }
+
+    private func nearestIndex(to x: CGFloat, slot: CGFloat, count: Int) -> Int {
+        let raw = Int(((x - slot / 2) / slot).rounded())
+        return min(max(raw, 0), max(count - 1, 0))
     }
 }
 
