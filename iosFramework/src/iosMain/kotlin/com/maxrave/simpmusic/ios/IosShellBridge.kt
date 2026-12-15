@@ -27,7 +27,7 @@ object IosShellBridge {
     }
 
     /** 0 (clear) to 1 (tinted): the Settings Liquid Glass slider, for the native bar's glass. */
-    fun setGlassTintListener(listener: ((Float) -> Unit)?) {
+    fun setGlassTintListener(listener: ((String) -> Unit)?) {
         IosShell.onGlassTintChanged = listener
     }
 

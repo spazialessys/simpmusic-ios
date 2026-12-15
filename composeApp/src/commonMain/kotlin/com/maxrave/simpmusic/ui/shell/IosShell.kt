@@ -62,7 +62,7 @@ object IosShell {
      * told separately. Pushed from `LiquidGlassLook`'s setter, so the bar thins and frosts while the
      * thumb is still being dragged rather than on release.
      */
-    var onGlassTintChanged: ((Float) -> Unit)? = null
+    var onGlassTintChanged: ((String) -> Unit)? = null
 
     /**
      * Installed by Swift: true while the graph shows a full-bleed screen (the player, Wrapped), where
@@ -131,7 +131,10 @@ object IosShell {
 
     /** The Liquid Glass slider's value; see [onGlassTintChanged]. */
     fun reportGlassTint(value: Float) {
-        onGlassTintChanged?.invoke(value)
+        // Sent as text on purpose: a Float in a Kotlin function type reaches Swift as a boxed
+        // KotlinFloat, and the exact boxing differs between Xcode versions; a String crosses as a
+        // String and Swift parses it back.
+        onGlassTintChanged?.invoke(value.toString())
     }
 }
 

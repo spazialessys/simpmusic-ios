@@ -206,7 +206,9 @@ final class ShellModel: ObservableObject {
             }
         })
         IosShellBridge.shared.setGlassTintListener(listener: { [weak self] tint in
-            Task { @MainActor in self?.glassTint = tint }
+            // The bridge sends the slider as text: a Kotlin Float in a function type crosses as a
+            // boxed KotlinFloat, a String always arrives as a Swift String.
+            Task { @MainActor in self?.glassTint = Float(tint) ?? 0.5 }
         })
         IosShellBridge.shared.setChromeHiddenListener(listener: { [weak self] hidden in
             Task { @MainActor in self?.chromeHidden = hidden.boolValue }
