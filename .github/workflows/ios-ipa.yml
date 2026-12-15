@@ -38,20 +38,20 @@ permissions:
 jobs:
   build-ipa:
     name: Build unsigned IPA (${{ matrix.os }})
-    # Three images in parallel, because since 2026-12-13 GitHub has not been able to hand out a
-    # single macOS machine on demand: thirty consecutive jobs on macos-26 and xcode-27 were cancelled
-    # after 15 minutes with zero steps run ("The job was not acquired by Runner of type hosted"),
-    # while a Linux job in the same account started in two seconds and a macOS hello-world probe
-    # queued forever. GitHub itself annotates "Due to capacity constraints, jobs targeting macOS
-    # arm64 runners may experience longer queue times". Asking three pools at once triples the chance
-    # that one of them has a free machine; the first job to finish uploads the IPA.
+    # Every macOS image in parallel, because since 2026-12-13 GitHub has not been able to hand out a
+    # single macOS machine on demand: dozens of consecutive jobs on macos-15/macos-26/xcode-27 were
+    # cancelled after 15 minutes with zero steps run ("The job was not acquired by Runner of type
+    # hosted"), while a Linux job in the same account started in two seconds and a macOS hello-world
+    # probe queued forever. GitHub itself annotates "Due to capacity constraints, jobs targeting
+    # macOS arm64 runners may experience longer queue times". Asking every pool at once multiplies
+    # the chance that one of them has a free machine; the first job to finish uploads the IPA.
     # Revert to a single label once GitHub's macOS capacity is healthy again.
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26, xcode-27]
+        os: [macos-15, macos-15-arm64, macos-26, macos-26-arm64, xcode-27, xcode-27-arm64]
     steps:
       - uses: actions/checkout@v6
         with:
