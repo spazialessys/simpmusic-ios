@@ -545,6 +545,13 @@ fun App(
     // navigation happens on its own, from a deep link or a back gesture, and the bar must follow.
     // Inert on Android and Desktop, where the Compose bar below still owns navigation.
     if (getPlatform() == Platform.iOS) {
+        // The id of the destination each tab was last entered through, and the tab the user is in
+        // right now. A second tap on that same tab goes back to its root instead of navigating
+        // again: Home while reading an album should land on Home, Library while browsing a
+        // playlist should land on Library, as iOS's own tab bar does. Kept off the composition:
+        // the listener below is installed once per controller and reads these directly.
+        val tabRootIds = remember { HashMap<String, Int>() }
+        var currentTabId by remember { mutableStateOf<String?>(null) }
         DisposableEffect(navController) {
             IosShell.onTabSelected = { id ->
                 val destination: Any? =
@@ -557,12 +564,24 @@ fun App(
                         else -> null
                     }
                 if (destination != null) {
-                    navController.navigate(destination) {
-                        // The same contract the Compose bar uses: a tab tap returns to the graph root
-                        // and leaves each tab's own stack saved, so Home -> Home never piles screens up.
-                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                        launchSingleTop = true
-                        restoreState = true
+                    val isAtTabRoot =
+                        navController.currentDestination?.hasRoute(destination::class) == true
+                    val rootId = tabRootIds[id]
+                    // Popping only works while the tab's root is still under the subpages, which is
+                    // exactly the case this is for; when it is not (the tab was left and its stack
+                    // saved), popBackStack returns false and the normal tab switch runs instead.
+                    val poppedToRoot =
+                        !isAtTabRoot && currentTabId == id && rootId != null &&
+                            navController.popBackStack(rootId, inclusive = false)
+                    if (!poppedToRoot && !isAtTabRoot) {
+                        navController.navigate(destination) {
+                            // The same contract the Compose bar uses: a tab tap returns to the graph
+                            // root and leaves each tab's own stack saved, so Home -> Home never
+                            // piles screens up.
+                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
                     }
                 }
             }
@@ -630,7 +649,10 @@ fun App(
                     destination?.hasRoute(AnalyticsDestination::class) == true -> IosShell.TAB_ANALYTICS
                     else -> null
                 }
-            if (tab != null) {
+            if (tab != null && destination != null) {
+                // The tab the user is in, and the destination a second tap on it pops back to.
+                currentTabId = tab
+                tabRootIds[tab] = destination.id
                 IosShell.reportSelection(tab)
             }
         }

@@ -19,9 +19,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -43,15 +46,22 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
@@ -160,17 +170,84 @@ fun NowPlayingScreen(
         contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
         shape = RectangleShape,
     ) {
-        NowPlayingScreenContent(
-            sharedViewModel = sharedViewModel,
-            navController = navController,
-            isExpanded = sheetState.currentValue == SheetValue.Expanded,
-            dismissIcon = SimpIcons.KeyboardArrowDown,
-            onDismiss = {
-                hideSheet()
-            },
-        )
+        Box(
+            Modifier
+                .fillMaxSize()
+                .swipeDownToClose { hideSheet() },
+        ) {
+            NowPlayingScreenContent(
+                sharedViewModel = sharedViewModel,
+                navController = navController,
+                isExpanded = sheetState.currentValue == SheetValue.Expanded,
+                dismissIcon = SimpIcons.KeyboardArrowDown,
+                onDismiss = {
+                    hideSheet()
+                },
+            )
+        }
     }
 }
+
+/**
+ * A second way out of the player, alongside the sheet's own drag.
+ *
+ * Material's modal sheet only travels to its hidden anchor once the drag has covered half of the
+ * sheet's own height. Here the sheet is the whole screen, so that meant pulling almost to the bottom
+ * edge, and a flick released any earlier bounced back and had to be repeated. This watches the same
+ * drag and, when the finger is released on a clear downward throw, closes the page no matter how far
+ * Material thinks the sheet had moved.
+ *
+ * It consumes nothing and steps aside for anything that did consume: the lyrics list and the queue
+ * keep their drags, and that is exactly how a scroll is told apart from a swipe meant to close.
+ */
+private fun Modifier.swipeDownToClose(onClose: () -> Unit): Modifier =
+    composed {
+        val density = LocalDensity.current
+        val distance = with(density) { 48.dp.toPx() }
+        val flick = with(density) { 16.dp.toPx() }
+        val latestClose by rememberUpdatedState(onClose)
+        // Travel has to be measured in the window, not in this node's own axes: while the sheet is
+        // being dragged it moves with the finger, so in the content's coordinates the finger barely
+        // moves at all and every swipe would read as a tap.
+        val holder = remember { mutableStateOf<LayoutCoordinates?>(null) }
+        fun windowPosition(change: PointerInputChange) =
+            holder.value
+                ?.takeIf { it.isAttached }
+                ?.localToWindow(change.position)
+                ?: change.position
+        Modifier
+            .onGloballyPositioned { holder.value = it }
+            .pointerInput(distance, flick) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val start = windowPosition(down)
+                    val tracker = VelocityTracker()
+                    tracker.addPosition(down.uptimeMillis, start)
+                    var end = start
+                    var takenByChild = false
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        // A tap on a button consumes the down and the up but never a move, so only
+                        // a consumed *movement* means a scrollable owns this gesture.
+                        val moved = change.position.x != change.previousPosition.x ||
+                            change.position.y != change.previousPosition.y
+                        if (moved && change.isConsumed) takenByChild = true
+                        end = windowPosition(change)
+                        tracker.addPosition(change.uptimeMillis, end)
+                        if (!change.pressed) break
+                    }
+                    if (takenByChild) return@awaitEachGesture
+                    val travel = end.y - start.y
+                    val sideways = abs(end.x - start.x)
+                    val speed = tracker.calculateVelocity().y
+                    val mostlyDown = travel > 0f && travel > sideways
+                    if (mostlyDown && (travel > distance || (speed > 800f && travel > flick))) {
+                        latestClose()
+                    }
+                }
+            }
+    }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable

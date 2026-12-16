@@ -398,11 +398,22 @@ private struct NativeTabBar: View {
     @ViewBuilder
     private func tabPill(at center: CGFloat, slot: CGFloat) -> some View {
         let width = max(slot - pillInset * 2, 1)
+        // A finger anywhere on the row (tap or drag) swells the lens.
+        let pressed = touchStartX != nil
         Color.clear
             .frame(width: width, height: rowSize.height)
             .glassEffect(pillGlass, in: Capsule())
-            // A hair of growth while held, as if the lens were being lifted off the bar.
-            .scaleEffect(isDragging ? 1.05 : 1)
+            // Down, the lens swells the way UIKit's interactive glass does under a finger: it
+            // outgrows the capsule it sits in, so its rim breaks past the bar's edge, and the
+            // extra height refracts a taller slice of the row underneath. Only the pill grows; the
+            // bar and its tabs keep the size they always had.
+            .scaleEffect(
+                x: pressed ? 1.12 : 1,
+                y: pressed ? 1.52 : 1,
+                anchor: .center
+            )
+            // A hair of lift, so the swollen lens reads as coming toward the viewer.
+            .offset(y: pressed ? -1.5 : 0)
             .offset(x: center - slot / 2 + pillInset)
             // While the finger is down the pill is pinned to it (no animation); at rest and on
             // release the spring carries it onto the slot, so a release snaps and a tap glides.
@@ -410,7 +421,9 @@ private struct NativeTabBar: View {
                 dragCenter == nil ? Animation.spring(response: 0.34, dampingFraction: 0.78) : nil,
                 value: center
             )
-            .animation(.spring(response: 0.22, dampingFraction: 0.7), value: isDragging)
+            // Low damping on purpose: the lens overshoots and settles back, which is what sells
+            // the glass as elastic rather than as a plain scaling rectangle.
+            .animation(.spring(response: 0.30, dampingFraction: 0.56), value: pressed)
             .allowsHitTesting(false)
     }
 
