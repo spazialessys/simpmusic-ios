@@ -305,55 +305,42 @@ struct RootShell: View {
 /// tabs sit in the capsule comes from the graph, since Mix and Analytics come and go with the user's
 /// settings; Search always rides outside it, as its own circle.
 ///
-/// The capsule answers to one hand-rolled gesture instead of a row of buttons: a tap selects the
-/// tab under the finger, while a horizontal drag scrubs the selection pill along the row, the way
-/// WhatsApp's iOS 26 bar does. The pill is its own Liquid Glass lens riding on the bar's glass (the
-/// bar's glass and the tabs' look are unchanged): it follows the finger frame by frame, highlights
-/// and tints the tab nearest to its centre, ticks with a selection haptic at every crossing, and
-/// springs onto the destination when released.
+/// Each tab is a Button: the pill swells under the finger the instant the touch lands (a button's
+/// pressed state flips on touch-down, unlike a DragGesture on iOS 27), then springs back onto the
+/// tab that was picked. There is deliberately no scrub gesture: dragging across the bar must not
+/// move the selection, only a tap may. The pill is its own Liquid Glass lens above the bar's glass
+/// (the bar's glass and the tabs' look are unchanged), so it can outgrow the capsule and refract
+/// what lies beyond its rim.
 private struct NativeTabBar: View {
     @ObservedObject var shell: ShellModel
     @Environment(\.colorScheme) private var colorScheme
 
     /// The tabs row inside the capsule, measured so the pill can be laid out in equal slots.
     @State private var rowSize: CGSize = .zero
-    /// Where the finger first touched, in the row's coordinates; nil when no touch is active.
-    @State private var touchStartX: CGFloat?
-    /// The pill's centre at the moment the drag began, so it moves relative to where it was.
-    @State private var dragOriginCenter: CGFloat = 0
-    /// The pill's centre while dragging; nil at rest, when the pill rests on the active tab's slot.
-    @State private var dragCenter: CGFloat?
-    /// True once the touch has moved past the tap threshold.
-    @State private var isDragging = false
-    /// True from touch-down to release, whether the finger then taps or drags. On iOS 27
-    /// `DragGesture(minimumDistance: 0)` reports the touch only once the finger moves, so this is
-    /// the signal that lets the pill swell on contact instead of on the first dragged point.
-    @State private var isPressing = false
+    /// The tab held under the finger, if any. A Button reports its pressed state the instant
+    /// UIKit delivers the touch, so the pill swells on contact instead of on the first drag.
+    @State private var pressedTabId: String?
 
     private let pillInset: CGFloat = 2
-    private let dragThreshold: CGFloat = 8
 
     var body: some View {
         let pill = shell.tabs.filter { $0.id != "search" }
         let search = shell.tabs.first { $0.id == "search" }
         let slot = pill.isEmpty ? 0 : rowSize.width / CGFloat(pill.count)
         let activeIndex = pill.firstIndex { $0.id == shell.selection }
-        let highlightIndex: Int? = {
-            if let x = dragCenter, slot > 0, !pill.isEmpty {
-                return nearestIndex(to: x, slot: slot, count: pill.count)
-            }
-            // Under a finger, the lens sits on the slot being touched, not on the old selection.
-            if isPressing || touchStartX != nil, let x = touchStartX, slot > 0, !pill.isEmpty {
-                return slotIndex(at: x, slot: slot, count: pill.count)
-            }
-            return activeIndex
-        }()
+        let pressedIndex = pill.firstIndex { $0.id == pressedTabId }
+        let highlightIndex = pressedIndex ?? activeIndex
         let highlightId = highlightIndex.map { pill[$0].id } ?? ""
 
         HStack(spacing: 10) {
             HStack(spacing: 0) {
                 ForEach(pill) { tab in
-                    tabLabel(for: tab, isHighlighted: tab.id == highlightId)
+                    Button {
+                        shell.select(tab.id)
+                    } label: {
+                        tabLabel(for: tab, isHighlighted: tab.id == highlightId)
+                    }
+                    .buttonStyle(TabPressStyle(pressedTabId: $pressedTabId, tabId: tab.id))
                 }
             }
             .frame(maxWidth: .infinity)
@@ -363,29 +350,26 @@ private struct NativeTabBar: View {
             }
             .background(alignment: .leading) {
                 if slot > 0, let index = highlightIndex {
-                    let center = dragCenter ?? ((CGFloat(index) + 0.5) * slot)
-                    tabPill(at: center, slot: slot)
+                    tabPill(
+                        at: (CGFloat(index) + 0.5) * slot,
+                        slot: slot,
+                        pressed: pressedIndex != nil
+                    )
                 }
             }
-            // Touch-down, for the swell: the long press never fires (its duration is infinite), it
-            // only tracks the press, so the pill starts growing the instant the row is touched.
-            // It sits before the drag gesture so the drag keeps priority once the finger moves.
-            .onLongPressGesture(
-                minimumDuration: .infinity,
-                maximumDistance: .infinity,
-                perform: {},
-                onPressingChanged: { pressing in
-                    isPressing = pressing
-                }
-            )
-            .gesture(tabGesture(pill: pill, slot: slot))
             .sensoryFeedback(.selection, trigger: highlightId)
             // The capsule takes what the circle leaves, as the Phone app's does, so the bar reads as
             // one wide piece of glass rather than a pill floating in the middle.
             .padding(.horizontal, 6)
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity)
-            .glassEffect(shell.glass(for: colorScheme).interactive(true), in: .capsule)
+            // The bar's glass is its own background layer, not a modifier on the view that carries
+            // the pill: glassEffect clips what it wraps, and the swollen lens has to break past the
+            // capsule's rim. As a background it stays behind the pill, which is never clipped.
+            .background {
+                Color.clear
+                    .glassEffect(shell.glass(for: colorScheme).interactive(true), in: .capsule)
+            }
 
             if let search {
                 Button {
@@ -415,16 +399,15 @@ private struct NativeTabBar: View {
     }
 
     @ViewBuilder
-    private func tabPill(at center: CGFloat, slot: CGFloat) -> some View {
+    private func tabPill(at center: CGFloat, slot: CGFloat, pressed: Bool) -> some View {
         let restingWidth = max(slot - pillInset * 2, 1)
         // The whole capsule's height, padding included: the swollen lens is measured against the
         // bar it has to outgrow, not against the row of labels sitting inside it.
         let barHeight = rowSize.height + 12
-        // A near-circle a little taller than the bar, the bubble the bar's lens becomes under a
-        // finger in iOS 26's Phone/WhatsApp bars, instead of the resting slot-wide capsule.
-        let swollenDiameter = max(barHeight * 1.22, 1)
-        // A finger anywhere on the row (tap or drag) swells the lens from touch-down.
-        let pressed = isPressing || touchStartX != nil
+        // The bubble the bar's lens becomes under a finger in iOS 26's Phone/WhatsApp bars: a
+        // near-circle noticeably taller than the bar, so its rim breaks past the capsule and
+        // refracts the content behind it, instead of the resting slot-wide capsule.
+        let swollenDiameter = max(barHeight * 1.32, 1)
         let width = pressed ? swollenDiameter : restingWidth
         let height = pressed ? swollenDiameter : rowSize.height
         Color.clear
@@ -436,15 +419,10 @@ private struct NativeTabBar: View {
             // bar and its tabs keep the size they always had. With equal width and height a
             // Capsule is a circle, which is the bubble the reference shows.
             .offset(x: center - width / 2)
-            // While the finger is down the pill is pinned to it (no animation); at rest and on
-            // release the spring carries it onto the slot, so a release snaps and a tap glides.
-            .animation(
-                dragCenter == nil ? Animation.spring(response: 0.34, dampingFraction: 0.78) : nil,
-                value: center
-            )
-            // Low damping on purpose: the lens overshoots and settles back, which is what sells
-            // the glass as elastic rather than as a plain scaling rectangle.
+            // Both the growth and the travel run on springs: the lens pops out under the finger
+            // and, on release, settles onto the tab that was picked.
             .animation(.spring(response: 0.26, dampingFraction: 0.62), value: pressed)
+            .animation(.spring(response: 0.30, dampingFraction: 0.78), value: center)
             .allowsHitTesting(false)
     }
 
@@ -467,62 +445,24 @@ private struct NativeTabBar: View {
             shell.select(tab.id)
         }
     }
+}
 
-    /// Tap picks the slot under the finger; a drag past `dragThreshold` hands the pill to the finger.
-    private func tabGesture(pill: [NativeTab], slot: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 0)
-            .onChanged { value in
-                guard !pill.isEmpty, slot > 0 else { return }
-                if touchStartX == nil {
-                    touchStartX = value.startLocation.x
-                    let active = pill.firstIndex { $0.id == shell.selection }
-                    let resting = active.map { (CGFloat($0) + 0.5) * slot } ?? value.startLocation.x
-                    dragOriginCenter = clampCenter(resting, slot: slot)
-                }
-                if !isDragging, abs(value.translation.width) >= dragThreshold {
-                    isDragging = true
-                }
-                if isDragging {
-                    dragCenter = clampCenter(dragOriginCenter + value.translation.width, slot: slot)
+/// A tab button that reports its pressed state, so the pill can swell from touch-down. A Button's
+/// `isPressed` flips as soon as UIKit delivers the touch, while a `DragGesture(minimumDistance: 0)`
+/// on iOS 27 only reports the touch once the finger has moved.
+private struct TabPressStyle: ButtonStyle {
+    @Binding var pressedTabId: String?
+    let tabId: String
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .onChange(of: configuration.isPressed) { _, pressed in
+                if pressed {
+                    pressedTabId = tabId
+                } else if pressedTabId == tabId {
+                    pressedTabId = nil
                 }
             }
-            .onEnded { value in
-                defer {
-                    touchStartX = nil
-                    dragCenter = nil
-                    isDragging = false
-                    isPressing = false
-                }
-                guard !pill.isEmpty, slot > 0 else { return }
-                let wasDragging = isDragging
-                let index: Int
-                if wasDragging, let center = dragCenter {
-                    index = nearestIndex(to: center, slot: slot, count: pill.count)
-                } else {
-                    index = slotIndex(at: value.startLocation.x, slot: slot, count: pill.count)
-                }
-                // Always report the tap, including on the tab that is already selected: tapping
-                // the active tab (Home, Library, ...) while standing on one of its subpages is
-                // how iOS returns to that tab's root, and Compose can only do that if it hears
-                // the tap. Selecting the same tab at its root is a no-op there.
-                shell.select(pill[index].id)
-            }
-    }
-
-    private func clampCenter(_ x: CGFloat, slot: CGFloat) -> CGFloat {
-        guard slot > 0 else { return x }
-        let half = slot / 2
-        return min(max(x, half), max(half, rowSize.width - half))
-    }
-
-    private func slotIndex(at x: CGFloat, slot: CGFloat, count: Int) -> Int {
-        let raw = Int((x / slot).rounded(.down))
-        return min(max(raw, 0), max(count - 1, 0))
-    }
-
-    private func nearestIndex(to x: CGFloat, slot: CGFloat, count: Int) -> Int {
-        let raw = Int(((x - slot / 2) / slot).rounded())
-        return min(max(raw, 0), max(count - 1, 0))
     }
 }
 
