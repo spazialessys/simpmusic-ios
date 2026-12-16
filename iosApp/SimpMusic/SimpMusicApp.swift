@@ -325,6 +325,10 @@ private struct NativeTabBar: View {
     @State private var dragCenter: CGFloat?
     /// True once the touch has moved past the tap threshold.
     @State private var isDragging = false
+    /// True from touch-down to release, whether the finger then taps or drags. On iOS 27
+    /// `DragGesture(minimumDistance: 0)` reports the touch only once the finger moves, so this is
+    /// the signal that lets the pill swell on contact instead of on the first dragged point.
+    @State private var isPressing = false
 
     private let pillInset: CGFloat = 2
     private let dragThreshold: CGFloat = 8
@@ -337,6 +341,10 @@ private struct NativeTabBar: View {
         let highlightIndex: Int? = {
             if let x = dragCenter, slot > 0, !pill.isEmpty {
                 return nearestIndex(to: x, slot: slot, count: pill.count)
+            }
+            // Under a finger, the lens sits on the slot being touched, not on the old selection.
+            if isPressing || touchStartX != nil, let x = touchStartX, slot > 0, !pill.isEmpty {
+                return slotIndex(at: x, slot: slot, count: pill.count)
             }
             return activeIndex
         }()
@@ -359,6 +367,17 @@ private struct NativeTabBar: View {
                     tabPill(at: center, slot: slot)
                 }
             }
+            // Touch-down, for the swell: the long press never fires (its duration is infinite), it
+            // only tracks the press, so the pill starts growing the instant the row is touched.
+            // It sits before the drag gesture so the drag keeps priority once the finger moves.
+            .onLongPressGesture(
+                minimumDuration: .infinity,
+                maximumDistance: .infinity,
+                perform: {},
+                onPressingChanged: { pressing in
+                    isPressing = pressing
+                }
+            )
             .gesture(tabGesture(pill: pill, slot: slot))
             .sensoryFeedback(.selection, trigger: highlightId)
             // The capsule takes what the circle leaves, as the Phone app's does, so the bar reads as
@@ -397,24 +416,26 @@ private struct NativeTabBar: View {
 
     @ViewBuilder
     private func tabPill(at center: CGFloat, slot: CGFloat) -> some View {
-        let width = max(slot - pillInset * 2, 1)
-        // A finger anywhere on the row (tap or drag) swells the lens.
-        let pressed = touchStartX != nil
+        let restingWidth = max(slot - pillInset * 2, 1)
+        // The whole capsule's height, padding included: the swollen lens is measured against the
+        // bar it has to outgrow, not against the row of labels sitting inside it.
+        let barHeight = rowSize.height + 12
+        // A near-circle a little taller than the bar, the bubble the bar's lens becomes under a
+        // finger in iOS 26's Phone/WhatsApp bars, instead of the resting slot-wide capsule.
+        let swollenDiameter = max(barHeight * 1.22, 1)
+        // A finger anywhere on the row (tap or drag) swells the lens from touch-down.
+        let pressed = isPressing || touchStartX != nil
+        let width = pressed ? swollenDiameter : restingWidth
+        let height = pressed ? swollenDiameter : rowSize.height
         Color.clear
-            .frame(width: width, height: rowSize.height)
+            .frame(width: width, height: height)
             .glassEffect(pillGlass, in: Capsule())
             // Down, the lens swells the way UIKit's interactive glass does under a finger: it
             // outgrows the capsule it sits in, so its rim breaks past the bar's edge, and the
             // extra height refracts a taller slice of the row underneath. Only the pill grows; the
-            // bar and its tabs keep the size they always had.
-            .scaleEffect(
-                x: pressed ? 1.12 : 1,
-                y: pressed ? 1.52 : 1,
-                anchor: .center
-            )
-            // A hair of lift, so the swollen lens reads as coming toward the viewer.
-            .offset(y: pressed ? -1.5 : 0)
-            .offset(x: center - slot / 2 + pillInset)
+            // bar and its tabs keep the size they always had. With equal width and height a
+            // Capsule is a circle, which is the bubble the reference shows.
+            .offset(x: center - width / 2)
             // While the finger is down the pill is pinned to it (no animation); at rest and on
             // release the spring carries it onto the slot, so a release snaps and a tap glides.
             .animation(
@@ -423,7 +444,7 @@ private struct NativeTabBar: View {
             )
             // Low damping on purpose: the lens overshoots and settles back, which is what sells
             // the glass as elastic rather than as a plain scaling rectangle.
-            .animation(.spring(response: 0.30, dampingFraction: 0.56), value: pressed)
+            .animation(.spring(response: 0.26, dampingFraction: 0.62), value: pressed)
             .allowsHitTesting(false)
     }
 
@@ -470,6 +491,7 @@ private struct NativeTabBar: View {
                     touchStartX = nil
                     dragCenter = nil
                     isDragging = false
+                    isPressing = false
                 }
                 guard !pill.isEmpty, slot > 0 else { return }
                 let wasDragging = isDragging
@@ -479,9 +501,11 @@ private struct NativeTabBar: View {
                 } else {
                     index = slotIndex(at: value.startLocation.x, slot: slot, count: pill.count)
                 }
-                if wasDragging || pill[index].id != shell.selection {
-                    shell.select(pill[index].id)
-                }
+                // Always report the tap, including on the tab that is already selected: tapping
+                // the active tab (Home, Library, ...) while standing on one of its subpages is
+                // how iOS returns to that tab's root, and Compose can only do that if it hears
+                // the tap. Selecting the same tab at its root is a no-op there.
+                shell.select(pill[index].id)
             }
     }
 
