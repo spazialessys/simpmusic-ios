@@ -1,0 +1,91 @@
+# Unsigned IPA on Codemagic's free macOS M2 instance (personal plan: 250 min/month).
+#
+# Mirrors .github/workflows/ios-ipa.yml step for step, for the days when GitHub Actions'
+# standard macOS pools cannot hand out a runner. To use it: sign in at codemagic.io with
+# GitHub, add spazialessys/simpmusic-ios, choose "codemagic.yaml" and start the workflow.
+#
+# The IPA is unsigned, exactly like the GitHub build: users sign it themselves.
+
+workflows:
+  ios-ipa:
+    name: Build unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      xcode: latest
+      java: 21
+    cache:
+      cache_paths:
+        - ~/.konan
+        - ~/.gradle
+    scripts:
+      - name: Prepare build config
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          xcodebuild -version
+          java -version
+          # Same local.properties / gradle.properties updates as the GitHub workflow.
+          {
+            echo "SENTRY_DSN_IOS="
+            echo "LASTFM_API_KEY="
+            echo "LASTFM_SECRET="
+            echo "DISCORD_CLIENT_ID="
+          } > local.properties
+          echo "" >> gradle.properties
+          echo "isFullBuild=true" >> gradle.properties
+
+      # Built here rather than by Xcode's build phase (SKIP_KOTLIN_BUILD below), so the heap and
+      # the release binary cache can be set the same way the GitHub runner does.
+      - name: Build Kotlin framework (Release)
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          python3 scripts/build-ios-framework.py :iosFramework:linkReleaseFrameworkIosArm64 \
+            -Pkotlin.native.binary.enableReleaseBinaryCache=true \
+            "-Dorg.gradle.jvmargs=-Xmx4g -XX:+UseParallelGC" \
+            --max-workers=2
+
+      - name: Archive app (unsigned)
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          xcodebuild archive \
+            -project iosApp/SimpMusic.xcodeproj \
+            -scheme SimpMusic \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/ios/SimpMusic.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            SKIP_KOTLIN_BUILD=YES
+
+      - name: Package IPA
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          app=$(find build/ios/SimpMusic.xcarchive/Products/Applications -maxdepth 1 -name '*.app' -type d | head -n 1)
+          test -n "$app" || { echo "No .app in the archive" >&2; exit 1; }
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("gradle/libs.versions.toml", "rb"))["versions"]["version-name"])')
+          sha=$(git rev-parse --short=7 HEAD)
+          name="Alemusic-$version-$sha-unsigned.ipa"
+          rm -rf build/ios/Payload && mkdir -p build/ios/Payload dist
+          cp -R "$app" build/ios/Payload/
+          # Ad-hoc sign with an empty entitlements blob, for the reason spelled out in the
+          # GitHub workflow: Feather's "Merge Entitlements" needs the binary to carry entitlements.
+          signed="build/ios/Payload/$(basename "$app")"
+          printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+            '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+            '<plist version="1.0"><dict/></plist>' > build/ios/empty.entitlements
+          for fw in "$signed"/Frameworks/*.framework; do
+            [ -d "$fw" ] || continue
+            codesign --force --sign - "$fw"
+          done
+          codesign --force --sign - --entitlements build/ios/empty.entitlements "$signed"
+          codesign --verify --deep --strict "$signed"
+          (cd build/ios && zip -qry "../../dist/$name" Payload)
+          unzip -tq "dist/$name"
+    artifacts:
+      - dist/*.ipa
