@@ -388,14 +388,14 @@ private struct NativeTabBar: View {
         .padding(.horizontal, 16)
     }
 
-    /// The selection pill: a Liquid Glass lens a little darker on dark glass (a little brighter on
-    /// light glass) than the bar, so it reads as a lens resting on it. Its material still follows
-    /// the Settings slider through `ShellModel.glass(for:)`.
+    /// The selection pill: a Liquid Glass lens a little brighter than the bar in dark mode (a
+    /// little more frosted in light mode), so it reads as a lens resting on it rather than as a
+    /// hole. Its material still follows the Settings slider through `ShellModel.glass(for:)`.
     private var pillGlass: Glass {
         let base = shell.glass(for: colorScheme)
         return colorScheme == .dark
-            ? base.tint(Color.black.opacity(0.28))
-            : base.tint(Color.white.opacity(0.55))
+            ? base.tint(Color.white.opacity(0.08))
+            : base.tint(Color.white.opacity(0.45))
     }
 
     @ViewBuilder
