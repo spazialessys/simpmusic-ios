@@ -305,42 +305,52 @@ struct RootShell: View {
 /// tabs sit in the capsule comes from the graph, since Mix and Analytics come and go with the user's
 /// settings; Search always rides outside it, as its own circle.
 ///
-/// Each tab is a Button: the pill swells under the finger the instant the touch lands (a button's
-/// pressed state flips on touch-down, unlike a DragGesture on iOS 27), then springs back onto the
-/// tab that was picked. There is deliberately no scrub gesture: dragging across the bar must not
-/// move the selection, only a tap may. The pill is its own Liquid Glass lens above the bar's glass
-/// (the bar's glass and the tabs' look are unchanged), so it can outgrow the capsule and refract
-/// what lies beyond its rim.
+/// Each tab is hit by a transparent UIKit touch surface, so the pill swells on touch-down and,
+/// once the finger is on the selected pill, can be dragged across the row. The resting pill is a
+/// capsule behind the labels; under a finger it becomes a Liquid Glass lens above them, free to
+/// outgrow the capsule and to refract the icons and text it covers.
 private struct NativeTabBar: View {
     @ObservedObject var shell: ShellModel
     @Environment(\.colorScheme) private var colorScheme
 
     /// The tabs row inside the capsule, measured so the pill can be laid out in equal slots.
     @State private var rowSize: CGSize = .zero
-    /// The tab held under the finger, if any. A Button reports its pressed state the instant
-    /// UIKit delivers the touch, so the pill swells on contact instead of on the first drag.
-    @State private var pressedTabId: String?
+    /// The tab held under the finger, if any: the pill swells on it from touch-down.
+    @State private var pressIndex: Int?
+    /// The pill's centre while it is being dragged; nil when it is not following a finger.
+    @State private var dragCenter: CGFloat?
+    /// Where the pill sat when the scrub began, so the bubble travels by the finger's
+    /// displacement from where it first touched the pill instead of snapping to the finger.
+    @State private var dragOriginCenter: CGFloat?
+    /// The x where the current touch began, in the row's coordinates.
+    @State private var touchStartX: CGFloat?
+    /// True only when that touch began on the selected pill: a drag that starts anywhere else
+    /// must not scrub the bar.
+    @State private var canScrub = false
+    /// True once the touch that began on the pill has moved past the scrub threshold.
+    @State private var isScrubbing = false
 
     private let pillInset: CGFloat = 2
+    private let scrubThreshold: CGFloat = 6
 
     var body: some View {
         let pill = shell.tabs.filter { $0.id != "search" }
         let search = shell.tabs.first { $0.id == "search" }
         let slot = pill.isEmpty ? 0 : rowSize.width / CGFloat(pill.count)
         let activeIndex = pill.firstIndex { $0.id == shell.selection }
-        let pressedIndex = pill.firstIndex { $0.id == pressedTabId }
-        let highlightIndex = pressedIndex ?? activeIndex
+        let highlightIndex: Int? = {
+            if let x = dragCenter, slot > 0, !pill.isEmpty {
+                return nearestIndex(to: x, slot: slot, count: pill.count)
+            }
+            return pressIndex ?? activeIndex
+        }()
         let highlightId = highlightIndex.map { pill[$0].id } ?? ""
+        let pressed = pressIndex != nil || isScrubbing
 
         HStack(spacing: 10) {
             HStack(spacing: 0) {
                 ForEach(pill) { tab in
-                    Button {
-                        shell.select(tab.id)
-                    } label: {
-                        tabLabel(for: tab, isHighlighted: tab.id == highlightId)
-                    }
-                    .buttonStyle(TabPressStyle(pressedTabId: $pressedTabId, tabId: tab.id))
+                    tabLabel(for: tab, isHighlighted: tab.id == highlightId)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -349,13 +359,39 @@ private struct NativeTabBar: View {
                 rowSize = size
             }
             .background(alignment: .leading) {
-                if slot > 0, let index = highlightIndex {
+                if slot > 0, let index = activeIndex {
+                    // At rest the selection is a quiet capsule behind the labels, so the active
+                    // tab stays crisp. Under a finger it fades out in favour of the lens above.
                     tabPill(
                         at: (CGFloat(index) + 0.5) * slot,
                         slot: slot,
-                        pressed: pressedIndex != nil
+                        pressed: false
                     )
+                    .opacity(pressed ? 0 : 1)
                 }
+            }
+            // Under a finger the pill turns into a lens above the labels: only there can Liquid
+            // Glass bend what it covers (the icons and the row's text), the way the reference
+            // bubble refracts and magnifies the tabs underneath it.
+            .overlay(alignment: .leading) {
+                if slot > 0, let index = highlightIndex {
+                    tabPill(
+                        at: dragCenter ?? ((CGFloat(index) + 0.5) * slot),
+                        slot: slot,
+                        pressed: pressed
+                    )
+                    .opacity(pressed ? 1 : 0)
+                }
+            }
+            // UIKit sees the touch the moment the finger lands, which is what swells the pill;
+            // SwiftUI's DragGesture on iOS 27 would only report it once the finger moved.
+            .overlay {
+                TabTouchSurface(
+                    onBegan: { x in began(at: x, pill: pill, slot: slot) },
+                    onMoved: { x in moved(to: x, pill: pill, slot: slot) },
+                    onEnded: { x in ended(at: x, pill: pill, slot: slot) },
+                    onCancelled: { cancelTouch() }
+                )
             }
             .sensoryFeedback(.selection, trigger: highlightId)
             // The capsule takes what the circle leaves, as the Phone app's does, so the bar reads as
@@ -404,25 +440,71 @@ private struct NativeTabBar: View {
         // The whole capsule's height, padding included: the swollen lens is measured against the
         // bar it has to outgrow, not against the row of labels sitting inside it.
         let barHeight = rowSize.height + 12
-        // The bubble the bar's lens becomes under a finger in iOS 26's Phone/WhatsApp bars: a
-        // near-circle noticeably taller than the bar, so its rim breaks past the capsule and
-        // refracts the content behind it, instead of the resting slot-wide capsule.
-        let swollenDiameter = max(barHeight * 1.32, 1)
-        let width = pressed ? swollenDiameter : restingWidth
-        let height = pressed ? swollenDiameter : rowSize.height
+        // The bubble the reference lens becomes under a finger: about 1.4x the bar's height, and
+        // at least as wide as a slot so it overlaps the neighbours it refracts, capped so it
+        // stays a bubble on wider slots. With equal width and height a Capsule is a circle.
+        let circle = max(barHeight * 1.42, 1)
+        let swollenWidth = max(circle, min(slot * 1.18, barHeight * 1.72))
+        let width = pressed ? swollenWidth : restingWidth
+        let height = pressed ? circle : rowSize.height
         Color.clear
             .frame(width: width, height: height)
             .glassEffect(pillGlass, in: Capsule())
+            // The lens's own rim: the system rim is faint at this size, while the reference
+            // bubble has a bright edge that stays visible where it crosses the bar's border.
+            .overlay {
+                ZStack {
+                    Capsule()
+                        .strokeBorder(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .white.opacity(pressed ? 0.85 : 0.70), location: 0.00),
+                                    .init(color: .white.opacity(0.10), location: 0.45),
+                                    .init(color: .white.opacity(pressed ? 0.55 : 0.50), location: 1.00),
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: pressed ? 1.2 : 1
+                        )
+                    if pressed {
+                        // Prismatic fringe around the swollen lens: the chromatic edge the
+                        // reference glass shows while it bends what lies underneath.
+                        Capsule()
+                            .strokeBorder(
+                                AngularGradient(
+                                    stops: [
+                                        .init(color: .clear, location: 0.00),
+                                        .init(color: .cyan.opacity(0.50), location: 0.07),
+                                        .init(color: .clear, location: 0.16),
+                                        .init(color: .clear, location: 0.30),
+                                        .init(color: .yellow.opacity(0.38), location: 0.39),
+                                        .init(color: .clear, location: 0.48),
+                                        .init(color: .pink.opacity(0.36), location: 0.59),
+                                        .init(color: .clear, location: 0.70),
+                                        .init(color: .cyan.opacity(0.42), location: 0.82),
+                                        .init(color: .clear, location: 0.94),
+                                    ],
+                                    center: .center,
+                                    angle: .degrees(-30)
+                                ),
+                                lineWidth: 1.5
+                            )
+                            .blendMode(.plusLighter)
+                            .opacity(colorScheme == .dark ? 0.9 : 0.5)
+                    }
+                }
+            }
+            .shadow(
+                color: .black.opacity(pressed ? 0.35 : 0.30),
+                radius: pressed ? 8 : 5,
+                y: pressed ? 3 : 2
+            )
             // Down, the lens swells the way UIKit's interactive glass does under a finger: it
             // outgrows the capsule it sits in, so its rim breaks past the bar's edge, and the
             // extra height refracts a taller slice of the row underneath. Only the pill grows; the
-            // bar and its tabs keep the size they always had. With equal width and height a
-            // Capsule is a circle, which is the bubble the reference shows.
+            // bar and its tabs keep the size they always had.
             .offset(x: center - width / 2)
-            // Both the growth and the travel run on springs: the lens pops out under the finger
-            // and, on release, settles onto the tab that was picked.
-            .animation(.spring(response: 0.26, dampingFraction: 0.62), value: pressed)
-            .animation(.spring(response: 0.30, dampingFraction: 0.78), value: center)
             .allowsHitTesting(false)
     }
 
@@ -445,24 +527,155 @@ private struct NativeTabBar: View {
             shell.select(tab.id)
         }
     }
+
+    // MARK: Touch handling
+
+    /// The finger landed: swell the lens on the tab under it and remember where the touch began.
+    /// Only a touch that lands on the selected pill may then drag it.
+    private func began(at x: CGFloat, pill: [NativeTab], slot: CGFloat) {
+        guard slot > 0, !pill.isEmpty else { return }
+        let index = slotIndex(at: x, slot: slot, count: pill.count)
+        canScrub = pill.firstIndex { $0.id == shell.selection } == index
+        touchStartX = x
+        dragOriginCenter = (CGFloat(index) + 0.5) * slot
+        isScrubbing = false
+        dragCenter = nil
+        withAnimation(.spring(response: 0.26, dampingFraction: 0.62)) {
+            pressIndex = index
+        }
+    }
+
+    private func moved(to x: CGFloat, pill: [NativeTab], slot: CGFloat) {
+        guard let start = touchStartX, let origin = dragOriginCenter, slot > 0 else { return }
+        if !isScrubbing, canScrub, abs(x - start) >= scrubThreshold {
+            isScrubbing = true
+        }
+        if isScrubbing {
+            // No animation here: the lens has to sit under the finger frame by frame. It moves
+            // by the finger's travel from the touch point, so crossing the threshold never
+            // makes it jump to the finger.
+            dragCenter = clampCenter(origin + (x - start), slot: slot)
+        }
+    }
+
+    private func ended(at x: CGFloat, pill: [NativeTab], slot: CGFloat) {
+        guard let start = touchStartX, slot > 0, !pill.isEmpty else {
+            cancelTouch()
+            return
+        }
+        let scrubbed = isScrubbing
+        let center = dragCenter
+        let travelled = abs(x - start) >= scrubThreshold
+        let index: Int
+        if scrubbed, let center {
+            index = nearestIndex(to: center, slot: slot, count: pill.count)
+        } else if !travelled {
+            // A tap, including on the tab that is already selected: Compose uses that second tap
+            // to return to the tab's root.
+            index = slotIndex(at: start, slot: slot, count: pill.count)
+        } else {
+            // A drag that began off the pill: it must not change the selection.
+            withAnimation(.spring(response: 0.30, dampingFraction: 0.78)) { resetTouch() }
+            return
+        }
+        let id = pill[index].id
+        // A scrub that never reached another tab (or came back to the one it started from) is
+        // not a tap: it only settles back and must not pop the current tab to its root.
+        if scrubbed, index == slotIndex(at: start, slot: slot, count: pill.count) {
+            withAnimation(.spring(response: 0.30, dampingFraction: 0.78)) { resetTouch() }
+            return
+        }
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.78)) {
+            resetTouch()
+            shell.select(id)
+        }
+    }
+
+    private func cancelTouch() {
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.78)) { resetTouch() }
+    }
+
+    private func resetTouch() {
+        touchStartX = nil
+        dragOriginCenter = nil
+        pressIndex = nil
+        dragCenter = nil
+        canScrub = false
+        isScrubbing = false
+    }
+
+    private func clampCenter(_ x: CGFloat, slot: CGFloat) -> CGFloat {
+        guard slot > 0 else { return x }
+        let half = slot / 2
+        return min(max(x, half), max(half, rowSize.width - half))
+    }
+
+    private func slotIndex(at x: CGFloat, slot: CGFloat, count: Int) -> Int {
+        let raw = Int((x / slot).rounded(.down))
+        return min(max(raw, 0), max(count - 1, 0))
+    }
+
+    private func nearestIndex(to x: CGFloat, slot: CGFloat, count: Int) -> Int {
+        let raw = Int(((x - slot / 2) / slot).rounded())
+        return min(max(raw, 0), max(count - 1, 0))
+    }
 }
 
-/// A tab button that reports its pressed state, so the pill can swell from touch-down. A Button's
-/// `isPressed` flips as soon as UIKit delivers the touch, while a `DragGesture(minimumDistance: 0)`
-/// on iOS 27 only reports the touch once the finger has moved.
-private struct TabPressStyle: ButtonStyle {
-    @Binding var pressedTabId: String?
-    let tabId: String
+/// A transparent touch surface over the tab row.
+///
+/// UIKit delivers `touchesBegan` the moment the finger lands, while SwiftUI's
+/// `DragGesture(minimumDistance: 0)` on iOS 27 only reports the touch once the finger has moved.
+/// The bar needs the former to swell the pill on contact, and the raw touches to scrub it.
+private struct TabTouchSurface: UIViewRepresentable {
+    let onBegan: @MainActor (CGFloat) -> Void
+    let onMoved: @MainActor (CGFloat) -> Void
+    let onEnded: @MainActor (CGFloat) -> Void
+    let onCancelled: @MainActor () -> Void
 
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .onChange(of: configuration.isPressed) { _, pressed in
-                if pressed {
-                    pressedTabId = tabId
-                } else if pressedTabId == tabId {
-                    pressedTabId = nil
-                }
-            }
+    func makeUIView(context: Context) -> TouchView {
+        let view = TouchView()
+        view.backgroundColor = .clear
+        view.isOpaque = false
+        view.isUserInteractionEnabled = true
+        view.isAccessibilityElement = false
+        view.onBegan = onBegan
+        view.onMoved = onMoved
+        view.onEnded = onEnded
+        view.onCancelled = onCancelled
+        return view
+    }
+
+    func updateUIView(_ view: TouchView, context: Context) {
+        view.onBegan = onBegan
+        view.onMoved = onMoved
+        view.onEnded = onEnded
+        view.onCancelled = onCancelled
+    }
+
+    final class TouchView: UIView {
+        var onBegan: (@MainActor (CGFloat) -> Void)?
+        var onMoved: (@MainActor (CGFloat) -> Void)?
+        var onEnded: (@MainActor (CGFloat) -> Void)?
+        var onCancelled: (@MainActor () -> Void)?
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+            guard let touch = touches.first else { return }
+            onBegan?(touch.location(in: self).x)
+        }
+
+        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+            guard let touch = touches.first else { return }
+            onMoved?(touch.location(in: self).x)
+        }
+
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+            guard let touch = touches.first else { return }
+            onEnded?(touch.location(in: self).x)
+        }
+
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+            onCancelled?()
+        }
     }
 }
 
