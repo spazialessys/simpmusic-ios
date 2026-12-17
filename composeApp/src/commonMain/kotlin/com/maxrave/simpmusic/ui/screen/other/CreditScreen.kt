@@ -110,7 +110,7 @@ fun CreditScreen(
 
         // Developer - clickable, opens dev blog
         Text(
-            text = stringResource(Res.string.maxrave_dev),
+            text = stringResource(Res.string.developer_name),
             style = typo().bodyMedium,
             textDecoration = TextDecoration.Underline,
             modifier =

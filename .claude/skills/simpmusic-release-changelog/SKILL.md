@@ -22,8 +22,8 @@ tracks it. Reconcile the board first: the changelog's links point at what the bo
 2. Inventory everything since the last release tag:
    - app: `git log <lastTag>..origin/dev --no-merges`
    - core: `git -C core log $(git ls-tree <lastTag> core | awk '{print $3}')..HEAD`
-   - merged PRs in `maxrave-dev/SimpMusic` and `maxrave-dev/core`
-   - board: `gh project item-list 2 --owner maxrave-dev --limit 500 --format json`
+   - merged PRs in `spazialessys/simpmusic-ios`
+   - board: `gh project item-list 2 --owner spazialessys --limit 500 --format json`
 3. Report only **done** work the board is missing:
    - issues fixed by a shipped commit but still open
    - shipped changes that have no issue
@@ -47,7 +47,7 @@ Project IDs:
 - Status field: `PVTSSF_lAHOBsekuM4AoHIUzgfvIvs`
 - Done option: `98236657`
 
-Always pass `--repo maxrave-dev/SimpMusic`, because `origin` may point at a fork.
+Always pass `--repo spazialessys/simpmusic-ios`, because `origin` may point at a fork.
 
 ## Step 2: write `changelogs/<version>/`
 
@@ -57,21 +57,21 @@ Each file has this shape:
 # SimpMusic <version>
 
 ## New
-- **<Feature>**: <what the user can do now>. ([#N](https://github.com/maxrave-dev/SimpMusic/issues/N))
+- **<Feature>**: <what the user can do now>. ([#N](https://github.com/spazialessys/simpmusic-ios/issues/N))
 
 ## Improved
-- **<Area>**: <what got better>. ([#N](https://github.com/maxrave-dev/SimpMusic/issues/N))
+- **<Area>**: <what got better>. ([#N](https://github.com/spazialessys/simpmusic-ios/issues/N))
 
 ## Fixed
-- <The symptom the user saw>. ([#N](https://github.com/maxrave-dev/SimpMusic/issues/N))
+- <The symptom the user saw>. ([#N](https://github.com/spazialessys/simpmusic-ios/issues/N))
 ```
 
 In `vi-VN.md` the headings are `## Mới`, `## Cải thiện` and `## Sửa lỗi`.
 
 - **Every line ends with at least one link.**
-  - issue: `https://github.com/maxrave-dev/SimpMusic/issues/N`
-  - PR: `https://github.com/maxrave-dev/SimpMusic/pull/N`
-  - core PR: `[core#N](https://github.com/maxrave-dev/core/pull/N)`
+  - issue: `https://github.com/spazialessys/simpmusic-ios/issues/N`
+  - PR: `https://github.com/spazialessys/simpmusic-ios/pull/N`
+  - core PR: `[core#N](https://github.com/spazialessys/simpmusic-ios/pull/N)`
   - a change with no issue of its own: the release's Polish task
   - a new app language: `[Crowdin](https://crowdin.com/project/simpmusic)`
 

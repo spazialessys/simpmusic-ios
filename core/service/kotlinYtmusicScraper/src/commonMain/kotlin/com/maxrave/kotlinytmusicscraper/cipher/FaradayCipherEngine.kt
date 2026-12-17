@@ -12,7 +12,7 @@ import kotlin.time.Clock
 
 /**
  * Solves YouTube's signature and `n` challenges locally, using the remote player table published at
- * [PLAYER_CONFIG_URL].
+ * [METROLIST_PLAYER_CONFIG_URL].
  *
  * The table does NOT contain decoded signatures — it only names the function and class inside
  * YouTube's own player JS that perform the work. The player script is still downloaded and executed
@@ -44,10 +44,9 @@ class FaradayCipherEngine(
         val nParameters: Map<String, String>,
     )
 
-    // Our table first, Metrolist's to fill the hashes ours has not published yet. The two never
-    // disagree on sig/nClass/sts (checked 2026-10-27), so the order only decides which is asked first.
+    // Metrolist's published table of player configs, with its own cache, ETag and cooldowns.
     private val stores =
-        listOf(PLAYER_CONFIG_URL, METROLIST_PLAYER_CONFIG_URL).map {
+        listOf(METROLIST_PLAYER_CONFIG_URL).map {
             RemotePlayerConfigStore(httpClient, InMemoryPlayerConfigRepository(it), logger)
         }
 
@@ -252,16 +251,12 @@ class FaradayCipherEngine(
         private const val TAG = "FaradayCipherEngine"
 
         /**
-         * The published player table.
+         * Metrolist's published player table.
          *
          * Both gates inside [RemotePlayerConfigStore] have to accept this URL: it must end in
          * `/player_configs.json`, and its path must sit under the repository the store whitelists.
          * A URL that fails either gate makes the store return null with no error anywhere.
          */
-        const val PLAYER_CONFIG_URL: String =
-            "https://raw.githubusercontent.com/maxrave-dev/simpmusic-files/main/registry/player_configs.json"
-
-        /** Metrolist's own table — same schema, already whitelisted by [RemotePlayerConfigStore]. */
         const val METROLIST_PLAYER_CONFIG_URL: String =
             "https://raw.githubusercontent.com/MetrolistGroup/faraday/master/registry/player_configs.json"
 

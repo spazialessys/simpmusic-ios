@@ -319,6 +319,7 @@ import simpmusic.composeapp.generated.resources.default_models
 import simpmusic.composeapp.generated.resources.description_and_licenses
 import simpmusic.composeapp.generated.resources.developer_blog
 import simpmusic.composeapp.generated.resources.developer_blog_tagline
+import simpmusic.composeapp.generated.resources.developer_name
 import simpmusic.composeapp.generated.resources.discord_integration
 import simpmusic.composeapp.generated.resources.donation
 import simpmusic.composeapp.generated.resources.download_quality
@@ -436,7 +437,6 @@ import simpmusic.composeapp.generated.resources.lyrics_style_apple_music
 import simpmusic.composeapp.generated.resources.lyrics_style_classic
 import simpmusic.composeapp.generated.resources.main_lyrics_provider
 import simpmusic.composeapp.generated.resources.manage_your_youtube_accounts
-import simpmusic.composeapp.generated.resources.maxrave_dev
 import simpmusic.composeapp.generated.resources.monthly
 import simpmusic.composeapp.generated.resources.never
 import simpmusic.composeapp.generated.resources.no_account
@@ -3139,7 +3139,7 @@ fun SettingScreen(
                     )
                     SettingItem(
                         title = stringResource(Res.string.author),
-                        subtitle = stringResource(Res.string.maxrave_dev),
+                        subtitle = stringResource(Res.string.developer_name),
                         onClick = {
                             uriHandler.openUri("https://github.com/spazialessys")
                         },

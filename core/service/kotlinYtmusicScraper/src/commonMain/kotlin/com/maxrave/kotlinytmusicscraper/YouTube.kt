@@ -145,7 +145,6 @@ private const val TAG = "YouTubeScraper"
  *
  * Here is the object that can create all request to YouTube Music and Spotify in SimpMusic
  * Using YouTube Internal API
- * @author maxrave-dev
  */
 
 class YouTube {
